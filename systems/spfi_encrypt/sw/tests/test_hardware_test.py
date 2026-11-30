@@ -16,9 +16,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import hardware_test as ht  # noqa: E402
-from refsys import steplog, systest, transport  # noqa: E402
+from refsys import coreids, errorstate, steplog, systest, transport  # noqa: E402
 from refsys.composer import SystemFile  # noqa: E402
-from refsys.transport import Transport, TransportError  # noqa: E402
+from refsys.transport import FarEndReset, Transport, TransportError  # noqa: E402
 from system_model import SPECIFIED, SYSTEM, SYSTEM_FILE, SystemModel  # noqa: E402
 
 OLO_TAG = next(source["tag"] for source in SYSTEM_FILE.data["sources"] if source["id"] == "olo")
@@ -78,6 +78,10 @@ def test_system_facts_from_the_composer_file():
 def test_procedure_passes_against_the_model():
     ctx = run_all(SystemModel(ht.Setup()))
     assert ctx.chunks >= 24
+    # TC-RS-HW-09 streams the longest Space Packets of the lab profile, two chunks each, and records the rate
+    stream = 4 * ht.PROFILES["lab"].stream
+    assert ctx.rate.startswith(f"{stream} Space Packets, {stream * ht.longest(SYSTEM)} bytes of packet data, "
+                               f"{2 * stream} chunks; transfer ")
     # the pipeline reset at the start of the run, the two commands of TC-RS-HW-19 and of TC-RS-HW-22 and the one of
     # TC-RS-HW-23; the second run of TC-RS-HW-18 skips the first and repeats the others
     texts = [r["text"] for r in ctx.recorded]
@@ -175,8 +179,13 @@ def test_procedure_passes_against_the_pinned_cores():
 
 
 def test_procedure_detects_a_read_of_several_words_at_the_first_address():
-    with pytest.raises(ht.TestFailed, match="read of 16 bytes at ocr0.ID"):
+    # the baseline of TC-RS-HW-01 reads the error registers in commands of several words: the first word repeated
+    # reads as error registers that do not clear; TC-RS-HW-04 finds it on its own
+    with pytest.raises(ht.TestFailed, match="error registers that do not clear"):
         run_all(SystemModel(ht.Setup(), first_word=(True, False)))
+    ctx = ht.make_context(seed=3, packets=24)
+    with pytest.raises(ht.TestFailed, match="read of 16 bytes at ocr0.ID"):
+        ht.tc04_multi_word(ht.Registers(SystemModel(ht.Setup(), first_word=(True, False)), ctx.setup), ctx)
 
 
 def test_procedure_detects_a_write_of_several_words_to_the_first_register():
@@ -272,6 +281,9 @@ class Channels(Transport):
         queue = self.waiting[channel]
         return queue.popleft() if queue else None
 
+    def far_end_link_reset(self):
+        return self.model.far_end_link_reset()
+
 
 def lab_context(seed: int = 1):
     return ht.make_context(seed=seed, packets=ht.PROFILES["lab"].packets)
@@ -314,15 +326,15 @@ def test_a_rerun_without_the_drain_fails_on_the_packets_of_the_aborted_run(fault
     assert any(error is not None for _, error in results)
 
 
-def test_a_rerun_with_the_same_seed_without_the_drain_and_the_pipeline_reset_passes_tc06_on_the_aborted_chunks():
-    # the aborted run sent the same chunks: TC-RS-HW-06 checks them instead of its own, which stay on the channel;
-    # TC-RS-HW-19 then takes chunks of TC-RS-HW-06 for its own and finds their invocation counters behind the slot
+def test_a_rerun_with_the_same_seed_without_the_drain_and_the_pipeline_reset_fails_tc06_on_the_aborted_chunks():
+    # the aborted run sent the same chunks, which wait on the channel: TC-RS-HW-06 takes them for its own, but their
+    # Packet Sequence Counts do not continue those that TC-RS-HW-05 read from the send APID table
     channels = aborted_run("chunks")
     ctx = lab_context()
     ctx.pipeline_reset = False
     results = ht.run(channels, ctx)
-    assert results[5:7] == [("TC-RS-HW-06", None), ("TC-RS-HW-07", None)]
-    assert results[-1][0] == "TC-RS-HW-19" and "first counter" in results[-1][1]
+    assert results[5] == ("TC-RS-HW-06", "APID 0: Packet Sequence Counts [7, 8, 9, 10, 11, 12, 13, 14], expected "
+                                         "from 16")
 
 
 def test_a_rerun_with_the_same_seed_without_the_drain_fails_after_the_pipeline_reset():
@@ -386,3 +398,185 @@ def test_the_sim_profile_clears_the_bandwidth_flags_before_their_first_read(test
         assert [a for a in m.log if a[0] == "write" and a[2] == 0xFFFFFFFF] == writes
     else:
         assert not [a for a in m.log if a[0] == "write" and a[2] == 0xFFFFFFFF] and m.log[0][0] == "read"
+
+
+# --- TC-RS-HW-08, 09 and 11 to 17 -------------------------------------------------------------------------------------
+OFB, OMAP, SPP, OCR = systest.OFB, systest.OMAP, systest.SPP, systest.OCR
+PORT, TARGET, NODE, CORE0 = (SYSTEM.base(n) for n in ("ofb0", "rmap0", "spp0", "ocr0"))
+
+
+def sim_context():
+    return ht.profile_context(1, "sim")
+
+
+class Faulty(SystemModel):
+    """The system model with one fault that a test case from TC-RS-HW-08 on must find (mutation)."""
+
+    def __init__(self, mutation: str):
+        super().__init__(ht.Setup())
+        self.mutation = mutation
+        if mutation == "baseline":
+            self.regs[PORT + OFB.DL_RETRIES] = 3
+
+    def _write(self, address, value):
+        if self.mutation == "baseline" and address == PORT + OFB.DL_RETRIES:
+            return                                       # a counter that a write does not clear
+        if self.mutation == "vn" and address == PORT + OFB.VC_CFG(0):
+            self.regs[address] = value                   # the VN of VC 0 reads back as written
+            return
+        if self.mutation == "far_end" and address == PORT + OFB.DL_ERRORS:
+            return
+        if self.mutation == "lane" and address == PORT + OFB.LANE_CTRL(SYSTEM.lanes - 1):
+            self.regs[address] = value                   # the lane stays in the link
+            return
+        if self.mutation == "ocr_channel" and address == CORE0 + OCR.ECC_INJECT and OCR.get("ECC_INJECT", "TARGET",
+                                                                                           value) == 4:
+            return                                       # the output FIFO of ocr0 does not count
+        if self.mutation == "ocr_twice" and address == CORE0 + OCR.ECC_INJECT:
+            super()._write(address, value)               # every single error counted twice
+        if self.mutation == "no_ocr_event" and address == CORE0 + OCR.ECC_INJECT:
+            super()._write(address, value)
+            self.regs[CORE0 + OCR.EVENTS] = 0            # a corrected error without its event flag
+            return
+        super()._write(address, value)
+
+    def far_end_link_reset(self):
+        if self.mutation == "far_end":                   # the port of the system does not see the reset
+            return FarEndReset(True, "far end of the system model: link reset")
+        return super().far_end_link_reset()
+
+    def _bus_write(self, address, value, strobes=0xF):
+        if self.mutation == "alias" and address % self.decoded_bytes >= 0x90000:
+            address -= 0x80000                           # a decoder of 8 ports that ignores the bit above them
+        return super()._bus_write(address, value, strobes)
+
+    def _loss(self, apid, entry, count):
+        loss = super()._loss(apid, entry, count)
+        if self.mutation == "no_loss":
+            return False                                 # a gap without the Data Loss Indicator
+        if self.mutation == "loss_without_check" and not SPP.get("RX_TABLE_ENTRY", "CHECK", entry):
+            return apid == 0x13 and self.regs.get(NODE + SPP.CONFIG, 0) & SPP.field("CONFIG", "ROUND_ROBIN", 1)
+        return loss
+
+    def _rmap(self, packet):
+        reply = super()._rmap(packet)
+        if self.mutation == "key_error" and self.regs.get(TARGET + OMAP.TGT_CNT_ERR2):
+            self._count(TARGET + OMAP.TGT_CNT_ERR3)      # the wrong key counted as another error as well
+        return reply
+
+    def _spp(self, packet):
+        if self.mutation == "oversize" and len(packet) > self.system.rx_buffer_bytes:
+            return []                                    # dropped without a code
+        out = super()._spp(packet)
+        if self.mutation == "lost_chunk" and len(out) == 2 and len(packet) > 8000:
+            self.mutation = ""                           # the last chunk of the first longest Space Packet is lost
+            return out[:1]
+        if self.mutation == "crc_count" and out:
+            self._count(PORT + OFB.DL_CRC16_COUNT)       # every Space Packet counts a CRC error
+        return out
+
+
+@pytest.mark.parametrize("mutation, test, message", [
+    ("baseline", "TC-RS-HW-01", "error registers that do not clear: ofb0.DL_RETRIES"),
+    ("key_error", "TC-RS-HW-03", "error registers that the test case does not target: rmap0.TGT_CNT_ERR3"),
+    ("no_loss", "TC-RS-HW-08", "RX_LOSS of the Space Packet node: 0x00000000, expected 0x00000008"),
+    ("lost_chunk", "TC-RS-HW-09", "15 of 16 packets"),
+    ("vn", "TC-RS-HW-11", "ofb0 VC_CFG(0).VN"),
+    ("far_end", "TC-RS-HW-12", "ofb0.DL_ERRORS.FAR_END_LINK_RESET (0x00070014) = 0x00000000 after"),
+    ("crc_count", "TC-RS-HW-12", "error registers that the test case does not target: ofb0.DL_CRC16_COUNT"),
+    ("lane", "TC-RS-HW-13", "expected 0x00000277 under"),
+    ("ocr_channel", "TC-RS-HW-14", "ocr0 ECC_COUNT after one single error per channel: channel 4 0x00000000"),
+    ("ocr_twice", "TC-RS-HW-14", "channel 0 0x00000002"),
+    ("no_ocr_event", "TC-RS-HW-14", "ocr0.EVENTS 0x00000000, expected 0x00000100 in its error bits"),
+    ("alias", "TC-RS-HW-15", "write at 0x00090000, outside the register windows"),
+    ("oversize", "TC-RS-HW-16", "Space Packet of 8193 bytes: LAST_ERROR"),
+    ("loss_without_check", "TC-RS-HW-16", "RX_LOSS of the Space Packet node"),
+])
+def test_the_link_and_error_test_cases_detect_a_faulty_system(mutation, test, message):
+    results = dict(ht.run(Faulty(mutation), sim_context(), ht.select_tests([test])))
+    assert message in (results[test] or ""), results
+
+
+def test_tc08_counts_one_loss_per_gap_and_writes_the_table_back():
+    m, ctx = SystemModel(ht.Setup()), sim_context()
+    results = dict(ht.run(m, ctx, ht.select_tests(["TC-RS-HW-08"])))
+    assert not any(results.values()), results
+    # per channel 8 Space Packets, three left out in two gaps: 5 received, 2 losses
+    assert (ctx.traffic.packets, ctx.traffic.losses) == (20, 8) and m.regs[NODE + SPP.RX_LOSS] == 8
+    entries = [m._rx_entry(ctx.setup.input_apid_base + ch.port) for ch in SYSTEM.channels]
+    assert [SPP.get("RX_TABLE_ENTRY", "CHECK", e) for e in entries] == [0, 0, 0, 0]
+
+
+def test_tc16_wraps_the_counts_of_channel_0_and_skips_one_on_the_last_channel():
+    ctx = sim_context()
+    results = dict(ht.run(SystemModel(ht.Setup()), ctx, ht.select_tests(["TC-RS-HW-16"])))
+    assert not any(results.values()), results
+    first, last = SYSTEM.channels[0], SYSTEM.channels[-1]
+    # one Space Packet of two chunks per channel: the counts of the output APID of channel 0 wrapped from 16383 to 1
+    assert ctx.output_count[first.output_apid] == 1 and ctx.input_count[ctx.setup.input_apid_base] == 0
+    assert ctx.traffic.losses == 0 and ctx.input_count[ctx.setup.input_apid_base + last.port] == 2
+
+
+def test_tc17_finds_an_error_counted_after_the_baseline():
+    class Late(SystemModel):
+        def _rmap(self, packet):
+            reply = super()._rmap(packet)
+            if self.done:
+                self.regs[CORE0 + OCR.ERR_AUTH] = 1
+            return reply
+
+    m = Late(ht.Setup())
+    m.done = False
+    ctx = sim_context()
+    regs = systest.Registers(m, ctx.setup)
+    ht.tc01_link(regs, ctx)
+    m.done = True
+    with pytest.raises(ht.TestFailed, match="counted since the baseline: ocr0.ERR_AUTH"):
+        ht.tc17_end_of_run(regs, ctx)
+
+
+def test_the_rate_of_tc09_is_recorded_again_at_the_end_of_the_run():
+    ctx = sim_context()
+    results = dict(ht.run(SystemModel(ht.Setup()), ctx, ht.select_tests(["TC-RS-HW-09", "TC-RS-HW-17"])))
+    assert not any(results.values()), results
+    assert ctx.rate.startswith("8 Space Packets, 65488 bytes of packet data, 16 chunks; transfer ")
+    assert [r for r in ctx.records if r.startswith("TC-RS-HW-09: ")] == [f"TC-RS-HW-09: {ctx.rate}"]
+
+
+def test_the_error_registers_of_spfi_encrypt():
+    names = [r.name for r in SYSTEM.error_registers() if isinstance(r, errorstate.Register)]
+    assert len(names) == len(set(names))
+    for prefix, count in (("ofb0.ECC_COUNT", 9), ("rmap0.ECC_COUNT", 3), ("spp0.ECC_COUNT", 8), ("edac0.CNT", 8),
+                          ("ofb0.LANE_EVENTS", 4)):
+        assert len([n for n in names if n.startswith(prefix)]) == count, prefix
+    ocr = [f"ocr{k}.{r}" for k in range(4) for r in errorstate.OCR_ERRORS + ("EVENTS", "ECC_STATUS")]
+    assert [n for n in names if n.startswith("ocr")] == ocr
+    # an AES-GCM core takes three commands: the message error counters, EVENTS and ECC_STATUS
+    assert len(errorstate.reads(SYSTEM.error_registers())) <= 70 + 3 * 4
+
+
+def test_the_model_counts_and_clears_the_single_errors_of_an_aes_gcm_core():
+    m = SystemModel(ht.Setup())
+    m._write(CORE0 + OCR.ECC_INJECT, OCR.field("ECC_INJECT", "TARGET", 3) | OCR.field("ECC_INJECT", "SINGLE", 1))
+    m._write(CORE0 + OCR.ECC_SELECT, 3)
+    assert m._read(CORE0 + OCR.ECC_COUNT) == 1 and m._read(CORE0 + OCR.EVENTS) == OCR.field("EVENTS", "ECC_SEC", 1)
+    m._write(CORE0 + OCR.ECC_COUNT, 0)
+    assert m._read(CORE0 + OCR.ECC_COUNT) == 0
+    m._write(CORE0 + OCR.ECC_INJECT, OCR.field("ECC_INJECT", "TARGET", 3) | OCR.field("ECC_INJECT", "SINGLE", 1))
+    m._write(CORE0 + OCR.ECC_STATUS, 0)
+    assert m._read(CORE0 + OCR.ECC_COUNT) == 0
+
+
+def test_tc10_does_not_apply():
+    assert "TC-RS-HW-10" not in [ht.test_name(t) for t in ht.TESTS]
+    with pytest.raises(ValueError):
+        ht.select_tests(["TC-RS-HW-10"])
+
+
+# --- REQUIREMENTS against section 10 of the procedure -----------------------------------------------------------------
+PROCEDURE = HERE.parents[1] / "targets" / "vck190" / "docs" / "hardware_test.md"
+
+
+def test_section_10_of_the_procedure_lists_the_requirements_of_every_test_case():
+    assert coreids.section_table(PROCEDURE) == coreids.as_table(ht.REQUIREMENTS)
+    assert set(ht.REQUIREMENTS) <= {ht.test_name(t) for t in ht.TESTS}

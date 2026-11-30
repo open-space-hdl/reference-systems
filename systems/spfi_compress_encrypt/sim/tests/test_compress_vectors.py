@@ -57,7 +57,11 @@ def test_only_the_images_with_aborted_ones_are_received_until_the_channel_is_qui
     def test_of(index: int) -> str:
         return ops[max(m for m in marks if m < index)][1]
 
-    quiet = [i for i, op in enumerate(ops) if op[0] == "quiet"]
+    # the far end waits on the channel of RMAP only during its link reset in TC-RS-HW-12 (and in the second run of
+    # TC-RS-HW-18)
+    rmap = [test_of(i) for i, op in enumerate(ops) if op[0] == "quiet" and op[1] == str(SYSTEM.rmap_vc)]
+    assert rmap == ["TC-RS-HW-12", "TC-RS-HW-18"]
+    quiet = [i for i, op in enumerate(ops) if op[0] == "quiet" and op[1] == str(SYSTEM.spp_vc)]
     # around the pipeline resets the procedure reads the channel of the Space Packets until it is quiet: before the
     # reset at rest (systest.quiet_counters; TC-RS-HW-19, 21, 23), before and after the reset in the middle of an image
     # (TC-RS-HW-20) and after the reset during traffic (TC-RS-HW-22); the second run of TC-RS-HW-18 repeats them

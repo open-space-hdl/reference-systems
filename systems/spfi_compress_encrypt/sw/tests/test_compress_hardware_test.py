@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from refsys import ocp, ocptest, rmaptest, systest
+from refsys import coreids, errorstate, ocp, ocptest, rmaptest, systest
 from refsys.composer import SystemFile, instance_of
+from refsys.transport import FarEndReset
 
 import ocp_configs  # noqa: E402 - tools of cores/opencompact, on the path through refsys.ocp
 
@@ -54,8 +55,9 @@ def test_procedure_passes_against_the_model():
     m, ctx = model(), context()
     results = run(m, ctx)
     assert list(results) == [ht.test_name(t) for t in ht.TESTS] and not any(results.values())
-    # TC-RS-HW-06, 08 and 09, and the two rounds of TC-RS-HW-19, 20 and 22 each
-    per_channel = len(LAB.kinds) + 5 + LAB.stream + 6
+    # TC-RS-HW-06, 08 and 09, the two rounds of TC-RS-HW-19, 20 and 22 each, and the rounds of TC-RS-HW-12 (1), 13 (2),
+    # 14 (3) and 16 (1)
+    per_channel = len(LAB.kinds) + 5 + LAB.stream + 6 + 7
     # TC-RS-HW-10: the plan of the two channels with the runtime configuration, one image of each other channel;
     # TC-RS-HW-21: one image of each channel with the runtime configuration (TC-RS-HW-23 runs with a context of its own)
     runtime = sum(len(ocptest.image_plan(ctx, ch)) for ch in ocptest.split_channels(SYSTEM)[0]) + 2 + 2
@@ -377,7 +379,6 @@ def test_tc15_gives_the_status_1_at_the_unmapped_address_of_spfi_compress_encryp
             return super()._bus_read(address)
 
     system = ht.System(dims=DIMS)
-    system.rmap_windows = SYSTEM_FILE.generic(system.rmap, "Windows_g")  # as the hardware test of spfi_compress
     m = Logged(ht.Setup(), system=system, system_file=SYSTEM_FILE)
     m.writes, m.reads = [], []
     ctx = context(system=system)
@@ -438,3 +439,132 @@ def test_the_sim_profile_clears_the_bandwidth_flags_before_their_first_read(test
         assert [a for a in m.log if a[0] == "write" and a[2] == 0xFFFFFFFF] == writes
     else:
         assert not [a for a in m.log if a[0] == "write" and a[2] == 0xFFFFFFFF] and m.log[0][0] == "read"
+
+
+# --- TC-RS-HW-01, 03 and 11 to 17: the error registers, the port, the RMAP target, the node, the AES-GCM cores ------
+OFB, OMAP, SPP, OCR = systest.OFB, systest.OMAP, systest.SPP, systest.OCR
+PORT, TARGET, NODE, CORE0 = (SYSTEM.base(n) for n in ("ofb0", "rmap0", "spp0", "ocr0"))
+
+
+class Faulty(sm.SystemModel):
+    """The system model with one fault that TC-RS-HW-01, 03 or 11 to 17 must find (mutation)."""
+
+    def __init__(self, mutation: str):
+        super().__init__(ht.Setup(), system=SYSTEM, system_file=SYSTEM_FILE)
+        self.mutation = mutation
+        if mutation == "baseline":
+            self.regs[PORT + OFB.DL_RETRIES] = 3
+
+    def _write(self, address, value):
+        if self.mutation == "baseline" and address == PORT + OFB.DL_RETRIES:
+            return                                       # a counter that a write does not clear
+        if self.mutation == "vn" and address == PORT + OFB.VC_CFG(0):
+            self.regs[address] = value                   # the VN of VC 0 reads back as written
+            return
+        if self.mutation == "far_end" and address == PORT + OFB.DL_ERRORS:
+            return
+        if self.mutation == "lane" and address == PORT + OFB.LANE_CTRL(SYSTEM.lanes - 1):
+            self.regs[address] = value                   # the lane stays in the link
+            return
+        if self.mutation == "ocr_channel" and address == CORE0 + OCR.ECC_INJECT and OCR.get("ECC_INJECT", "TARGET",
+                                                                                           value) == 10:
+            return                                       # the release buffer of ocr0 does not count
+        if self.mutation == "no_drop" and address == NODE + SPP.ECC_INJECT:
+            super()._write(address, value)
+            self.drop_next = False
+            return
+        super()._write(address, value)
+
+    def far_end_link_reset(self):
+        if self.mutation == "far_end":                   # the port of the system does not see the reset
+            return FarEndReset(True, "far end of the system model: link reset")
+        return super().far_end_link_reset()
+
+    def _bus_write(self, address, value, strobes=0xF):
+        if self.mutation == "alias" and address % self.decoded_bytes >= 0xD0000:
+            address -= 0x80000                           # a decoder that ignores the bit above eight ports
+        return super()._bus_write(address, value, strobes)
+
+    def _rmap(self, packet):
+        reply = super()._rmap(packet)
+        if self.mutation == "key_error" and self.regs.get(TARGET + OMAP.TGT_CNT_ERR2):
+            self._count(TARGET + OMAP.TGT_CNT_ERR3)      # the wrong key counted as another error as well
+        return reply
+
+    def _spp(self, packet):
+        if self.mutation == "oversize" and len(packet) > self.system.rx_buffer_bytes:
+            return []                                    # dropped without a code
+        out = super()._spp(packet)
+        if self.mutation == "crc_count" and out:
+            self._count(PORT + OFB.DL_CRC16_COUNT)       # every Space Packet counts a CRC error
+        if self.mutation == "auth_error" and out:
+            self._count(CORE0 + OCR.ERR_AUTH)            # an AES-GCM core that counts an error of its own
+        return out
+
+
+@pytest.mark.parametrize("mutation, test, message", [
+    ("baseline", "TC-RS-HW-01", "error registers that do not clear: ofb0.DL_RETRIES"),
+    ("key_error", "TC-RS-HW-03", "error registers that the test case does not target: rmap0.TGT_CNT_ERR3"),
+    ("vn", "TC-RS-HW-11", "ofb0 VC_CFG(0).VN"),
+    ("far_end", "TC-RS-HW-12", "ofb0.DL_ERRORS.FAR_END_LINK_RESET (0x00070014) = 0x00000000 after"),
+    ("crc_count", "TC-RS-HW-12", "error registers that the test case does not target: ofb0.DL_CRC16_COUNT"),
+    ("lane", "TC-RS-HW-13", "expected 0x00000277 under"),
+    ("ocr_channel", "TC-RS-HW-14", "ocr0 ECC_COUNT after one single error per channel: channel 10 0x00000000"),
+    ("no_drop", "TC-RS-HW-14", "expected 0x0000001B under"),
+    ("alias", "TC-RS-HW-15", "write at 0x000D0000, outside the register windows"),
+    ("oversize", "TC-RS-HW-16", "Space Packet of 8193 bytes: LAST_ERROR"),
+    ("auth_error", "TC-RS-HW-16", "ocr0 ERR_AUTH"),
+])
+def test_the_link_and_error_test_cases_detect_a_faulty_system(mutation, test, message):
+    results = run(Faulty(mutation), context(profile=ht.PROFILES["sim"]), ht.select_tests([test]))
+    assert message in (results[test] or ""), results
+
+
+def test_tc17_finds_an_error_counted_after_the_baseline():
+    class Late(sm.SystemModel):
+        def _rmap(self, packet):
+            reply = super()._rmap(packet)
+            if self.done:
+                self.regs[CORE0 + OCR.EVENTS] = OCR.field("EVENTS", "ECC_SEC", 1)
+            return reply
+
+    m = Late(ht.Setup(), system=SYSTEM, system_file=SYSTEM_FILE)
+    m.done = False
+    ctx = context()
+    regs = systest.Registers(m, ctx.setup)
+    ht.tc01_link(regs, ctx)
+    m.done = True
+    with pytest.raises(ht.TestFailed, match="counted since the baseline: ocr0.EVENTS 0x00000100"):
+        ht.tc17_end_of_run(regs, ctx)
+
+
+def test_the_error_registers_of_spfi_compress_encrypt():
+    names = [r.name for r in SYSTEM.error_registers() if isinstance(r, errorstate.Register)]
+    assert len(names) == len(set(names))
+    for prefix, count in (("ofb0.ECC_COUNT", 9), ("rmap0.ECC_COUNT", 3), ("spp0.ECC_COUNT", 8),
+                          ("edac0.CNT", SYSTEM.ecc_channels), ("ofb0.LANE_EVENTS", 4)):
+        assert len([n for n in names if n.startswith(prefix)]) == count, prefix
+    assert [n for n in names if n.startswith("ocr")] == [
+        f"ocr{k}.{r}" for k in range(4) for r in errorstate.OCR_ERRORS + ("EVENTS", "ECC_STATUS")]
+    assert [n for n in names if n.startswith("ocp")] == [f"ocp{k}.{c}" for k in range(4) for c in ocp.ECC_COUNTERS]
+
+
+def test_the_round_of_tc16_skips_a_count_before_the_second_sdu_of_the_last_channel():
+    ctx = context(profile=ht.PROFILES["sim"])
+    results = run(model(), ctx, ht.select_tests(["TC-RS-HW-16"]))
+    assert not any(results.values()), results
+    runtime, _ = ocptest.split_channels(SYSTEM)
+    first, last = runtime[0], runtime[-1]
+    # the input APID of the first channel wrapped from 16383, its output APID from 16383 with the chunks of its image
+    assert ctx.input_count[ctx.setup.input_apid_base + first.port] < 16383
+    assert ctx.output_count[first.output_apid] < 16383 and ctx.traffic.losses == 0
+    assert ctx.input_count[ctx.setup.input_apid_base + last.port] > 0
+
+
+# --- REQUIREMENTS against section 10 of the procedure -----------------------------------------------------------------
+PROCEDURE = HERE.parents[1] / "targets" / "vck190" / "docs" / "hardware_test.md"
+
+
+def test_section_10_of_the_procedure_lists_the_requirements_of_every_test_case():
+    assert coreids.section_table(PROCEDURE) == coreids.as_table(ht.REQUIREMENTS)
+    assert set(ht.REQUIREMENTS) <= {ht.test_name(t) for t in ht.TESTS}
