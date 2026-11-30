@@ -20,6 +20,12 @@
 - `systest.caused` takes counters with a bound, recorded with their counts and bounds, and the baseline of the leaky
   counters of a check that follows a clear.
 
+### Fixed
+
+- Deviation D1 of the hardware test report of spfi_compress said that v0.3.1 accepts one expiry of the alignment
+  watchdog per start of the link; v0.3.1 accepted any count. D1 now gives the counts that the run recorded at each
+  start of the link and the bound of the split check.
+
 ## v0.3.1 (2026-11-25)
 
 A hotfix of the hardware test software of spfi_compress after the lab run of v0.3.0. The HDL, the Composer files, the
