@@ -730,6 +730,14 @@ def lane_names(ctx: Context, lanes: list[int], *names: str) -> dict[str, int]:
 RETRY_CAUSES = {"CRC16": "DL_CRC16_COUNT", "CRC8": "DL_CRC8_COUNT", "FRAME": "DL_FRAME_COUNT",
                 "SEQUENCE": "DL_SEQ_COUNT"}
 
+# The counters of the SpaceFibre port that one full start of the link may move, with the highest count of each
+# (TC-RS-HW-12, restart check). The lanes reach Active at different times, so the alignment watchdog of the port can
+# expire once during the start and restart the lanes, which then start together and align (OpenFibre user guide,
+# section 10): ML_ALIGN_TIMEOUTS at most 1. That restart cuts the words in flight once; after the NACK of the far end
+# the port sends the frames that the far end lost again, with one retry (ECSS-E-ST-50-11C 5.7.7): DL_RETRIES at most
+# 1. Every other counter of the port that a start may move is in restart_allowed.
+RESTART_LIMITS = {"ML_ALIGN_TIMEOUTS": 1, "DL_RETRIES": 1}
+
 
 def retry_causes(ctx: Context, dl_errors: int) -> dict[str, int]:
     """The causes of a retry that the word dl_errors of DL_ERRORS holds, as error registers that a test case may
@@ -743,19 +751,34 @@ def retry_causes(ctx: Context, dl_errors: int) -> dict[str, int]:
             | {f"{port}.{RETRY_CAUSES[bit]}": errorstate.ALL for bit in causes})
 
 
+def restart_allowed(ctx: Context) -> dict[str, int]:
+    """The error registers that one full start of the link may move with any value (TC-RS-HW-12, restart check):
+    the registers of every lane (events, the receiver resets and initialisation timeouts of LANE_TIMEOUT_COUNT,
+    RXERR_COUNT), since the lanes time out and restart their receivers at every initialisation attempt while the far
+    end holds its link in reset; ML_MISALIGNED, the misaligned conditions while the lanes join and realign; the causes
+    of a retry (CRC16, CRC8, FRAME, SEQUENCE of DL_ERRORS) with their counters, since the receiver of the port counts
+    every frame and control word that the restart cut, and those that arrive with the sequence number from before its
+    NACK until the far end sends the lost frames again (ECSS-E-ST-50-11C 5.7.6, 5.7.7): a number set by the words in
+    flight. The counters with a bound are in RESTART_LIMITS."""
+    causes = sum(OFB.field("DL_ERRORS", bit, 1) for bit in RETRY_CAUSES)
+    return lane_names(ctx, list(range(ctx.system.lanes)), "ML_MISALIGNED") | retry_causes(ctx, causes)
+
+
 def tc12_far_end_link_reset(regs: Registers, ctx: Context) -> None:
     """TC-RS-HW-12: link reset from the far end, no traffic in flight. The test equipment resets the link of its
     SpaceFibre port by itself (transport.far_end_link_reset): it holds the port in link reset, releases it and waits
     until its link is ready again; what it saw is recorded, and its link must not have been ready while held in reset
     (the reset reached the link). The script waits until the RMAP target answers again. The SpaceFibre port reports
     the far-end link reset (DL_ERRORS.FAR_END_LINK_RESET, DL-LR-03) and the initialised link with all lanes; the lanes
-    are recorded. A round of images (traffic_round) equals the model, the counters match. Before the error registers
-    are cleared: DL_ERRORS holds FAR_END_LINK_RESET, and besides it only the causes of a retry (CRC16, CRC8, FRAME,
-    SEQUENCE) that it held when the link was back, before the images; the counters of these causes, the lane registers
-    (events, timeouts and receiver resets, RXERR_COUNT), ML_MISALIGNED, ML_ALIGN_TIMEOUTS and DL_RETRIES of the restart
-    may hold any value and are recorded; every other error register is still 0. The lanes of the link reach Active at
-    different times, so the alignment watchdog of the port can restart them once during the link start
-    (ML_ALIGN_TIMEOUTS), which can cut a frame in flight that the Data Link layer then sends again."""
+    are recorded. The error registers are then checked twice. Restart check, right after the link is back and before
+    the images: DL_ERRORS holds FAR_END_LINK_RESET; ML_ALIGN_TIMEOUTS and DL_RETRIES count at most their bounds
+    (RESTART_LIMITS, one expiry of the alignment watchdog and one retry); the registers of the lanes, ML_MISALIGNED
+    and the causes of a retry with their counters may hold any value (restart_allowed); every other error register is
+    still 0. The values are recorded and cleared: the new baseline, in which RXERR_COUNT of every lane, which no write
+    clears, keeps the value read. A round of images (traffic_round) equals the model, the counters match. Traffic
+    check: every error register is still 0 against this baseline, so no expiry of the watchdog, no retry, no error of
+    the Data Link layer and no event or receiver reset of a lane during the images; the values are recorded and
+    cleared."""
     s = ctx.system
     far_end = regs.transport.far_end_link_reset()
     systest.record(ctx, f"far-end link reset: {far_end.text}")
@@ -764,15 +787,16 @@ def tc12_far_end_link_reset(regs: Registers, ctx: Context) -> None:
     systest.await_rmap(regs, ctx)
     port = s.base(s.port)
     reset = OFB.field("DL_ERRORS", "FAR_END_LINK_RESET", 1)
-    restart = regs.wait(port + OFB.DL_ERRORS, reset, reset)
-    systest.record(ctx, f"after the far-end link reset, before the images: {s.port} DL_ERRORS 0x{restart:08X} "
-                   f"({OFB.decode('DL_ERRORS', restart, nonzero=True)})")
+    word = regs.wait(port + OFB.DL_ERRORS, reset, reset)
+    systest.record(ctx, f"after the far-end link reset, before the images: {s.port} DL_ERRORS 0x{word:08X} "
+                   f"({OFB.decode('DL_ERRORS', word, nonzero=True)})")
     systest.check_link_state(regs, ctx)
     systest.lane_records(regs, ctx, "after the far-end link reset: ")
+    restart = systest.caused(regs, ctx, "TC-RS-HW-12 restart", expected={f"{s.port}.DL_ERRORS": reset},
+                             allowed=restart_allowed(ctx),
+                             limits={f"{s.port}.{name}": limit for name, limit in RESTART_LIMITS.items()})
     traffic_round(regs, ctx)
-    systest.caused(regs, ctx, "TC-RS-HW-12", expected={f"{s.port}.DL_ERRORS": reset},
-                   allowed=lane_names(ctx, list(range(s.lanes)), "ML_MISALIGNED", "ML_ALIGN_TIMEOUTS", "DL_RETRIES")
-                   | retry_causes(ctx, restart))
+    systest.caused(regs, ctx, "TC-RS-HW-12 images", baseline=restart)
 
 
 def tc13_lane_removal(regs: Registers, ctx: Context) -> None:

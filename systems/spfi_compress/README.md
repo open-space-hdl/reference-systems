@@ -236,6 +236,8 @@ TC-RS-HW-11 to TC-RS-HW-17 check the error handling of the SpaceFibre port, the 
 and the protection of their memories: registers of the port written and read back, a link reset from the far end, a
 lane that leaves the link and rejoins, memory errors injected through the `ECC_INJECT` registers, RMAP commands and
 Space Packets that the blocks refuse or discard, and at the end of the run the error registers of every block, which
-must not have counted since the baseline of TC-RS-HW-01. Section 10 of the
-[hardware test](targets/vck190/docs/hardware_test.md) lists per core the requirements that the test cases exercise
-and those they do not.
+must not have counted since the baseline of TC-RS-HW-01. After the link reset from the far end (TC-RS-HW-12) the
+error registers are checked twice: right after the link is back, where the restart may cost at most one expiry of the
+alignment watchdog of OpenFibre and one retry, and after the images that follow, where no error register may have
+moved (section 8 of the [hardware test](targets/vck190/docs/hardware_test.md)). Section 10 of the hardware test lists
+per core the requirements that the test cases exercise and those they do not.

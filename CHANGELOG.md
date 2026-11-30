@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- TC-RS-HW-12 (far-end link reset) of spfi_compress checks the error registers twice, so that the effects of the
+  restart of the link and errors during the traffic are told apart. The restart check, right after the link is back
+  and before the images, accepts the effects of one full start of the link: `DL_ERRORS.FAR_END_LINK_RESET`
+  (required), `ML_ALIGN_TIMEOUTS` and `DL_RETRIES` at most 1 each (one expiry of the alignment watchdog of OpenFibre
+  and one retry), and with any value the causes of a retry (`CRC16`, `CRC8`, `FRAME`, `SEQUENCE` of `DL_ERRORS` and
+  their counters), `ML_MISALIGNED` and the registers of the lanes; every other error register must read 0. It records
+  and clears them. The traffic check after the images requires every error register to read 0 since then, `RXERR_COUNT`
+  of every lane at most its value at the restart check: an expiry of the watchdog, a retry, an error of the Data Link
+  layer or an event or receiver reset of a lane during the images fails the test case. Up to v0.3.1 the test case
+  checked once, after the images, and accepted any count of watchdog expiries and retries. The second run of
+  TC-RS-HW-12 in TC-RS-HW-18 follows. TC-RS-HW-01 keeps the record of the link start after power-up without a pass
+  criterion. The restart check adds RMAP requests to TC-RS-HW-12: the stimuli of the system simulation of
+  TC-RS-HW-10 to 17 change.
+- `systest.caused` takes counters with a bound, recorded with their counts and bounds, and the baseline of the leaky
+  counters of a check that follows a clear.
+
+### Fixed
+
+- Deviation D1 of the hardware test report of spfi_compress said that v0.3.1 accepts one expiry of the alignment
+  watchdog per start of the link; v0.3.1 accepted any count. D1 now gives the counts that the run recorded at each
+  start of the link and the bound of the split check.
+
 ## v0.3.1 (2026-11-25)
 
 A hotfix of the hardware test software of spfi_compress after the lab run of v0.3.0. The HDL, the Composer files, the

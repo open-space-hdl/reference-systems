@@ -611,6 +611,14 @@ class Faulty(sm.SystemModel):
             return FarEndReset(False, "far end of the system model: link ready while held in reset")
         result = super().far_end_link_reset()
         self.link_restarted = True
+        self.traffic_fault = self.mutation.endswith("_in_traffic")
+        if self.mutation.startswith("restart_"):
+            # the lanes time out and restart their receivers while the far end holds its link in reset (lab runs of
+            # v0.3.0: 36 timeouts and 37 to 39 receiver resets per lane)
+            for lane in range(SYSTEM.lanes):
+                self._count(PORT + OFB.LANE_TIMEOUT_COUNT(lane), OFB.field("LANE_TIMEOUT_COUNT", "RX_RESETS", 38)
+                            | OFB.field("LANE_TIMEOUT_COUNT", "COUNT", 36))
+                self.regs[PORT + OFB.LANE_EVENTS(lane)] = 0x4A
         if self.mutation in ("restart_frame", "restart_protocol"):
             # restart_frame: the first lab run of v0.3.0, the watchdog restarts the lanes once and cuts a frame
             cause = "FRAME" if self.mutation == "restart_frame" else "PROTOCOL"
@@ -618,9 +626,41 @@ class Faulty(sm.SystemModel):
             for name in ("DL_FRAME_COUNT", "DL_RETRIES", "ML_ALIGN_TIMEOUTS"):
                 self._count(PORT + getattr(OFB, name))
             self._count(PORT + OFB.ML_MISALIGNED, 7)
-        if self.mutation == "restart_watchdog":          # the second lab run of v0.3.0: one watchdog expiry
+        if self.mutation in ("restart_watchdog", "rxerr_in_traffic"):
+            # the second lab run of v0.3.0: one watchdog expiry
             self._count(PORT + OFB.ML_ALIGN_TIMEOUTS)
+            self._count(PORT + OFB.ML_MISALIGNED, 6)
+        if self.mutation == "restart_sequence":
+            # one retry whose cause the receiver counts several times: the words that arrive with the old sequence
+            # number until the far end sends the lost frames again
+            self.regs[PORT + OFB.DL_ERRORS] |= OFB.field("DL_ERRORS", "SEQUENCE", 1)
+            self._count(PORT + OFB.DL_SEQ_COUNT, 5)
+            self._count(PORT + OFB.DL_RETRIES)
+            self._count(PORT + OFB.ML_ALIGN_TIMEOUTS)
+        if self.mutation == "restart_two_expiries":       # the watchdog expires twice in one start
+            self._count(PORT + OFB.ML_ALIGN_TIMEOUTS, 2)
+        if self.mutation == "restart_two_retries":        # two retries in one start
+            self.regs[PORT + OFB.DL_ERRORS] |= OFB.field("DL_ERRORS", "FRAME", 1)
+            self._count(PORT + OFB.DL_FRAME_COUNT, 2)
+            self._count(PORT + OFB.DL_RETRIES, 2)
+            self._count(PORT + OFB.ML_ALIGN_TIMEOUTS)
+        if self.mutation in ("restart_rxerr", "rxerr_in_traffic"):
+            # RXERR_COUNT of lane 0, a leaky counter that no write clears, holds a value after the restart
+            self.regs[PORT + OFB.LANE_STATUS(0)] |= OFB.field("LANE_STATUS", "RXERR_COUNT", 5)
         return result
+
+    def _traffic_fault(self):
+        """A fault during the images after the far-end link reset (once): what the traffic check must find."""
+        self.traffic_fault = False
+        if self.mutation == "expiry_in_traffic":         # the watchdog restarts the lanes during the images
+            self._count(PORT + OFB.ML_ALIGN_TIMEOUTS)
+        if self.mutation == "retry_in_traffic":          # a frame sent again during the images
+            self._count(PORT + OFB.DL_RETRIES)
+        if self.mutation == "rx_reset_in_traffic":       # a receiver reset of lane 1 during the images
+            self._count(PORT + OFB.LANE_TIMEOUT_COUNT(1), OFB.field("LANE_TIMEOUT_COUNT", "RX_RESETS", 1))
+            self.regs[PORT + OFB.LANE_EVENTS(1)] = OFB.field("LANE_EVENTS", "RX_RESET", 1)
+        if self.mutation == "rxerr_in_traffic":          # RXERR_COUNT of lane 0 rises above its value at the restart
+            self.regs[PORT + OFB.LANE_STATUS(0)] += OFB.field("LANE_STATUS", "RXERR_COUNT", 1)
 
     def _bus_write(self, address, value, strobes=0xF):
         if self.mutation == "alias" and address % self.decoded_bytes >= 0x90000:
@@ -664,6 +704,8 @@ class Faulty(sm.SystemModel):
         out = super()._spp(packet)
         if self.mutation == "crc_count" and out:
             self._count(PORT + OFB.DL_CRC16_COUNT)       # every round of images counts a CRC error
+        if out and getattr(self, "traffic_fault", False):
+            self._traffic_fault()
         if self.mutation == "frame_in_traffic" and out and getattr(self, "link_restarted", False):
             # a frame error during the images after the restart, not at the restart
             self.regs[PORT + OFB.DL_ERRORS] |= OFB.field("DL_ERRORS", "FRAME", 1)
@@ -723,26 +765,78 @@ def test_the_trl4_test_cases_detect_a_faulty_system(mutation, test, message):
 @pytest.mark.parametrize("mutation, test", [
     ("restart_frame", "TC-RS-HW-12"),
     ("restart_watchdog", "TC-RS-HW-12"),
+    ("restart_sequence", "TC-RS-HW-12"),
+    ("restart_rxerr", "TC-RS-HW-12"),
     ("rejoin_sequence", "TC-RS-HW-13"),
 ])
 def test_the_restart_of_the_link_may_cost_a_watchdog_expiry_and_a_retry(mutation, test):
     # the lab runs of v0.3.0: after the far-end link reset DL_ERRORS holds FRAME besides FAR_END_LINK_RESET, with
-    # DL_FRAME_COUNT, DL_RETRIES and ML_ALIGN_TIMEOUTS (run 1), or ML_ALIGN_TIMEOUTS alone (run 2); the rejoin of a
-    # lane may cost a retry with a sequence error (OpenFibre user guide, section 10)
+    # DL_FRAME_COUNT, DL_RETRIES and ML_ALIGN_TIMEOUTS 1 (run 1), or ML_ALIGN_TIMEOUTS 1 alone (run 2), with the
+    # receiver resets and initialisation timeouts of the lanes; a retry whose cause the receiver counts several times;
+    # RXERR_COUNT of a lane after the restart, which the images do not raise; the rejoin of a lane may cost a retry with
+    # a sequence error (OpenFibre user guide, section 10)
     results = run(Faulty(mutation), context(), ht.select_tests([test]))
     assert results[test] is None, results
 
 
-@pytest.mark.parametrize("mutation, test, message", [
-    ("frame_in_traffic", "TC-RS-HW-12", "ofb0.DL_ERRORS 0x00000024, expected 0x00000020 in its error bits"),
-    ("restart_protocol", "TC-RS-HW-12", "ofb0.DL_ERRORS 0x00000030, expected 0x00000020 in its error bits"),
-    ("rejoin_frame", "TC-RS-HW-13", "error registers that the test case does not target: ofb0.DL_ERRORS 0x00000004"),
+def test_the_restart_check_records_the_bounded_counters_and_clears_before_the_images():
+    ctx = context()
+    results = run(Faulty("restart_frame"), ctx, ht.select_tests(["TC-RS-HW-12"]))
+    assert results["TC-RS-HW-12"] is None, results
+    restart = [r for r in ctx.records if r.startswith("TC-RS-HW-12 restart error registers: ")]
+    images = [r for r in ctx.records if r.startswith("TC-RS-HW-12 images error registers: ")]
+    assert len(restart) == 1 and len(images) == 1, ctx.records
+    assert restart[0].startswith("TC-RS-HW-12 restart error registers: expected ofb0.DL_ERRORS 0x00000024; ")
+    assert "bounded: ofb0.ML_ALIGN_TIMEOUTS 1 (at most 1), ofb0.DL_RETRIES 1 (at most 1); " in restart[0]
+    assert "ofb0.DL_FRAME_COUNT 0x00000001" in restart[0] and "ofb0.ML_MISALIGNED 0x00000007" in restart[0]
+    assert "ofb0.LANE_TIMEOUT_COUNT(3) 0x00260024" in restart[0]
+    # the images start from the cleared registers: nothing of the restart is left for the traffic check
+    assert images[0].startswith("TC-RS-HW-12 images error registers: expected none; allowed to move: none; others: ")
+    assert "ofb0." not in images[0]
+
+
+def test_every_far_end_link_reset_may_cost_one_expiry_also_in_the_second_run():
+    # TC-RS-HW-18 runs TC-RS-HW-12 again: each start has its own bound, since the restart check clears the counters
+    ctx = context()
+    results = run(Faulty("restart_watchdog"), ctx, ht.select_tests(["TC-RS-HW-12", "TC-RS-HW-18"]))
+    assert results == {name: None for name in ("TC-RS-HW-01", "TC-RS-HW-05", "TC-RS-HW-12", "TC-RS-HW-18")}, results
+    bounded = [r for r in ctx.records if r.startswith("TC-RS-HW-12 restart error registers: ")
+               and "bounded: ofb0.ML_ALIGN_TIMEOUTS 1 (at most 1), ofb0.DL_RETRIES 0 (at most 1); " in r]
+    assert len(bounded) == 2, ctx.records
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("restart_two_expiries", "error registers above their bounds: ofb0.ML_ALIGN_TIMEOUTS 2 (at most 1)"),
+    ("restart_two_retries", "error registers above their bounds: ofb0.DL_RETRIES 2 (at most 1)"),
+    ("restart_protocol", "ofb0.DL_ERRORS 0x00000030, expected 0x00000020 in its error bits"),
 ])
-def test_only_the_retry_causes_of_the_restart_are_allowed(mutation, test, message):
-    # a cause of a retry that DL_ERRORS did not hold when the link was back (an error during the images), a link
-    # reset caused by a protocol error, and in TC-RS-HW-13 another cause than the sequence error of a realignment
-    results = run(Faulty(mutation), context(), ht.select_tests([test]))
-    assert message in (results[test] or ""), results
+def test_the_restart_check_fails_beyond_one_start(mutation, message):
+    # two expiries of the alignment watchdog or two retries in one start, and a link reset caused by a protocol error
+    results = run(Faulty(mutation), context(), ht.select_tests(["TC-RS-HW-12"]))
+    assert message in (results["TC-RS-HW-12"] or ""), results
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("expiry_in_traffic", "ofb0.ML_ALIGN_TIMEOUTS 0x00000001"),
+    ("retry_in_traffic", "ofb0.DL_RETRIES 0x00000001"),
+    ("frame_in_traffic", "ofb0.DL_ERRORS 0x00000004, ofb0.DL_FRAME_COUNT 0x"),
+    ("rx_reset_in_traffic", "ofb0.LANE_EVENTS(1) 0x00000040, ofb0.LANE_TIMEOUT_COUNT(1) 0x00010000"),
+    ("rxerr_in_traffic", "ofb0.LANE_STATUS(0).RXERR_COUNT 0x00000600"),
+    ("crc_count", "ofb0.DL_CRC16_COUNT 0x"),
+])
+def test_the_traffic_check_finds_every_error_during_the_images(mutation, message):
+    # after the restart check every error register is 0 again (RXERR_COUNT at most its value there): an expiry of the
+    # watchdog, a retry, an error of the Data Link layer, a receiver reset or RXERR during the images fail
+    results = run(Faulty(mutation), context(), ht.select_tests(["TC-RS-HW-12"]))
+    error = results["TC-RS-HW-12"] or ""
+    assert error.startswith("error registers that the test case does not target: ") and message in error, results
+
+
+def test_only_the_sequence_error_of_the_realignment_is_allowed_in_tc13():
+    # TC-RS-HW-13 allows a retry with the sequence error of a realignment, not another cause
+    results = run(Faulty("rejoin_frame"), context(), ht.select_tests(["TC-RS-HW-13"]))
+    assert "error registers that the test case does not target: ofb0.DL_ERRORS 0x00000004" in (
+        results["TC-RS-HW-13"] or ""), results
 
 
 def test_tc17_finds_an_error_counted_after_the_baseline():

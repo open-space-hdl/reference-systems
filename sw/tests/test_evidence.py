@@ -98,6 +98,17 @@ def test_the_errors_of_a_test_case_that_provokes_them_are_recorded_apart():
                                                                  "rmap0.EVENTS 0x00000004")
 
 
+def test_the_counters_with_a_bound_are_recorded_with_their_counts_and_bounds():
+    # every counter with a bound is recorded, also at 0, and appears neither as allowed to move nor among the others
+    state = {"ofb0.DL_ERRORS": 0x20, "ofb0.ML_MISALIGNED": 3, "ofb0.ML_ALIGN_TIMEOUTS": 1, "ofb0.DL_RETRIES": 0,
+             "rmap0.EVENTS": 4}
+    text = systest.error_record(state, {"ofb0.DL_ERRORS": 0x20}, {"ofb0.ML_MISALIGNED": 0xFFFFFFFF},
+                                {"ofb0.ML_ALIGN_TIMEOUTS": 1, "ofb0.DL_RETRIES": 1})
+    assert text == ("expected ofb0.DL_ERRORS 0x00000020; allowed to move: ofb0.ML_MISALIGNED 0x00000003; bounded: "
+                    "ofb0.ML_ALIGN_TIMEOUTS 1 (at most 1), ofb0.DL_RETRIES 0 (at most 1); others: rmap0.EVENTS "
+                    "0x00000004")
+
+
 @pytest.mark.parametrize("missing", [True, False])
 def test_an_image_that_is_no_file_is_refused(tmp_path, missing):
     path = tmp_path / ("none.pdi" if missing else "")
