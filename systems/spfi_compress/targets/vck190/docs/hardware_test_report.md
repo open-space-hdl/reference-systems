@@ -15,21 +15,109 @@ rendered from the records of the run (`tools/render_records.py`).
 | Repository | reference-systems v0.3.1, commit `8322da71c432727966782efe941bc7a1ffb2e0d4` |
 | Cores (submodule tags) | OpenFibre v0.1.5, OpenCompact v0.3.2, OpenRMAP v0.1.2, OpenSPP v0.2.1, Open Logic FT 4.8.0-ft.2 (en_cl_fix open-logic-2.4.0) |
 | Device image | `spfi_compress_vck190_top.pdi`, 7086080 bytes, SHA-256 `79d67184c2569e59b39daf24ee2794af16e52f72260a7d454d03254629cbe58c` |
-| Build | To be completed from the build records of this device image: commit of the build, Vivado version, reference clock option |
+| Build | reference-systems v0.3.0, commit `39ac863fb27fa50d72a07febd5d41b399cb0f446`, submodules at the commits of the tags above; built on 2026-11-19 (15:07:09, step `all`) with Vivado 2025.2 for the part xcvc1902-vsva2197-2MP-e-S; reference clock option A: `si570` at 100 MHz, `gt_refclk` period 10.000 ns at the pins AB11 and AB10 (`build_info.txt`, Appendix B). Between v0.3.0 and v0.3.1 only `CHANGELOG.md`, `README.md`, the test software (`sw/refsys/systest.py`, `systems/spfi_compress/sw/` with its tests) and the hardware test procedures changed, no HDL, constraint or build script, so the image built from v0.3.0 is the design of v0.3.1 |
 | Test computer | Windows 11, Python 3.14.0, pytest 9.0.2, pycryptodome 3.23.0 |
 
 The repository carries OpenCrypto v0.1.1 as a further submodule; spfi_compress does not contain it.
 
 ## 2. Build results
 
-To be completed from the build records of the device image of section 1 (`results/timing_summary.rpt` and
-`results/utilization_hierarchical.rpt`, section 9 of the procedure): the timing verdict with WNS and WHS of `Clk_sys`
-and of the lane clock, and the utilisation per core.
+The build records of the device image of section 1 (section 9 of the procedure; SHA-256 in Appendix B) are the reports
+of the routed design, analysed in the slow and the fast corner with the speed file -2MP PRODUCTION 2.14. They meet
+every expected result of the build (section 4 of the procedure).
+
+### Timing
+
+All user specified timing constraints are met: `build_info.txt` reports "TIMING MET: WNS 0.529 ns, WHS 0.013 ns".
+`Clk_sys` of the system is `clk_pl_0` of the CIPS, constrained at 6.666 ns (150.015 MHz) for the 150 MHz of the
+Composer file; the lane clock is `ch0_txoutclk`, the transmit clock of the transceivers, generated from `gt_refclk`.
+
+| Clock or path group | Period, frequency | WNS (ns) | TNS (ns), failing / total endpoints | WHS (ns) | THS (ns), failing / total endpoints | WPWS (ns) | TPWS (ns), failing / total endpoints |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Design | | 0.529 | 0.000, 0 / 155558 | 0.013 | 0.000, 0 / 150504 | 1.834 | 0.000, 0 / 75235 |
+| `clk_pl_0` (`Clk_sys`) | 6.666 ns, 150.015 MHz | 0.529 | 0.000, 0 / 117918 | 0.013 | 0.000, 0 / 116974 | 1.834 | 0.000, 0 / 58116 |
+| `gt_refclk` | 10.000 ns, 100.000 MHz | no timed path | | no timed path | | 4.513 | 0.000, 0 / 2 |
+| `ch0_txoutclk` (lane clock) | 6.400 ns, 156.250 MHz | 0.576 | 0.000, 0 / 34410 | 0.022 | 0.000, 0 / 33516 | 2.594 | 0.000, 0 / 17117 |
+| `ch0_txoutclk` to `clk_pl_0` | | 4.834 | 0.000, 0 / 1665 | no hold check | | | |
+| `clk_pl_0` to `ch0_txoutclk` | | 4.973 | 0.000, 0 / 1792 | no hold check | | | |
+| `**async_default**`, `clk_pl_0` to `clk_pl_0` | | 5.925 | 0.000, 0 / 14 | 0.201 | 0.000, 0 / 14 | | |
+
+The paths between the two clocks are timed by the maximum delays of the system constraints
+(`set_max_delay -datapath_only` 6.400 ns in both directions, `hdl/spfi_compress.xdc`), which have no hold check. The
+path group `**async_default**` holds the asynchronous preset and clear paths. check_timing finds no register without
+a clock, no unconstrained internal endpoint and no input without an input delay; the two outputs without an output
+delay are the LEDs, which carry a false path.
+
+### Utilisation
+
+Device (`utilization.rpt`):
+
+| Resource | Used | Available | Utilisation |
+| --- | --- | --- | --- |
+| CLB LUTs | 112874 (logic 109656, distributed RAM 2056, shift registers 1162) | 899840 | 12.54 % |
+| Registers (flip-flops) | 70288 | 1799680 | 3.91 % |
+| SLICE | 22537 | 112480 | 20.04 % |
+| Block RAM tiles | 65 (62 RAMB36E5, 6 RAMB18E5) | 967 | 6.72 % |
+| URAM | 1 | 463 | 0.22 % |
+| DSP58 | 60 | 1968 | 3.05 % |
+| GTYE5_QUAD | 1 (quad 200, four lanes) | 11 | 9.09 % |
+| PS9 (CIPS) | 1 | 1 | 100.00 % |
+| Bonded IOB | 2 (the LEDs) | 692 | 0.29 % |
+
+Per instance (`utilization_hierarchical.rpt`; instances of `i_system`, the system `spfi_compress`):
+
+| Instance | Entity | Total LUTs | Logic LUTs | LUTRAMs | SRLs | FFs | RAMB36 | RAMB18 | URAM | DSP |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ofb0` | OpenFibre `ofb_core` | 25981 | 25531 | 432 | 18 | 26559 | 16 | 4 | 0 | 2 |
+| `pa0` | OpenFibre `ofb_pa_gty` (with the transceiver wizard `ofb_gtw`: 854 LUTs, 1491 FFs) | 1739 | 1739 | 0 | 0 | 2485 | 0 | 0 | 0 | 0 |
+| `ocp0` | OpenCompact `ocp_channel` | 14867 | 14176 | 422 | 269 | 7443 | 3 | 0 | 0 | 7 |
+| `ocp1` | OpenCompact `ocp_channel` | 10020 | 9711 | 238 | 71 | 4787 | 0 | 0 | 1 | 12 |
+| `ocp2` | OpenCompact `ocp_channel` | 16731 | 16039 | 346 | 346 | 7228 | 3 | 0 | 0 | 7 |
+| `ocp3` | OpenCompact `ocp_channel` | 18149 | 17329 | 362 | 458 | 10667 | 8 | 0 | 0 | 32 |
+| `ocp0` to `ocp3` | OpenCompact, sum of the four channels | 59767 | 57255 | 1368 | 1144 | 30125 | 14 | 0 | 1 | 58 |
+| `rmap0` | OpenRMAP `omap_core` | 3935 | 3855 | 80 | 0 | 3464 | 0 | 0 | 0 | 0 |
+| `spp0` | OpenSPP `spp_core` | 18346 | 18170 | 176 | 0 | 6163 | 12 | 2 | 0 | 0 |
+| `nchar0` | OpenSPP `spp_nchar` | 341 | 341 | 0 | 0 | 471 | 0 | 0 | 0 | 0 |
+| `rxf0` to `rxf3` | Open Logic FT `olo_ft_fifo_sync`, sum of the four (each 449 to 454 LUTs, 5 RAMB36) | 1804 | 1804 | 0 | 0 | 188 | 20 | 0 | 0 | 0 |
+| `edac0` | Open Logic FT `olo_ft_ecc_monitor_axi` | 535 | 535 | 0 | 0 | 428 | 0 | 0 | 0 | 0 |
+| `prst0` | Open Logic FT `olo_ft_reset_ctrl_axi` | 122 | 122 | 0 | 0 | 148 | 0 | 0 | 0 | 0 |
+| `dec0` | Open Logic `olo_axi_lite_decoder` | 228 | 228 | 0 | 0 | 156 | 0 | 0 | 0 | 0 |
+| `i_system`, outside the rows above | the chunkers `chunk0` to `chunk3` and the reset generator, which have no row of their own | 18 | 18 | 0 | 0 | 47 | 0 | 0 | 0 | 0 |
+| `i_system` | the system `spfi_compress` | 112816 | 109598 | 2056 | 1162 | 70234 | 62 | 6 | 1 | 60 |
+| `spfi_compress_vck190_top` | board top level: reset and LEDs | 34 | 34 | 0 | 0 | 28 | 0 | 0 | 0 | 0 |
+| outside the rows above | the CIPS block design, which has no row in the report | 24 | 24 | 0 | 0 | 26 | 0 | 0 | 0 | 0 |
+| Total | | 112874 | 109656 | 2056 | 1162 | 70288 | 62 | 6 | 1 | 60 |
+
+The rows "outside the rows above" are the differences between a level and the rows below it. The four OpenCompact
+channels differ by their configuration (the system README).
+
+### Design rule and methodology checks
+
+- DRC (`drc.rpt`): 831 checks, all warnings, no error and no critical warning. AVALXA-268 (4) and AVALXA-272 (31):
+  block RAMs in a common clock domain whose write mode is not read-first, where a read and a write of the same
+  address in one cycle may collide, in `ofb0`, `spp0`, `ocp0`, `ocp2`, `ocp3` and `rxf0` to `rxf3`; DPBU-4 (3): DSP
+  blocks whose clock pin is not connected to an active signal (`ocp3`, `ofb0`); DPIP-3 (45), DPOP-5 (19), DPOP-6
+  (22): DSP pipelining hints; PDCN-1569 (680): used LUT pins outside the LUT equation; PDCNXA-2 (26): RAMB36 sites
+  with a write width of 9 bits whose `DINPA[0]` pins of the upper and lower sections are not connected together (the
+  report names the sites only); RTSTAT-10 (1): 4974 nets without a routable load.
+- Methodology (`methodology.rpt`): 442 checks. TIMING-54 (2 critical warnings): the two maximum delays between
+  `clk_pl_0` and `ch0_txoutclk` of the system constraints, which are scoped to the system entity; expected (section 4
+  of the procedure, as for spfi_encrypt): the lane clock exists only inside the system, so every path between the two
+  clocks is a crossing of the system. AVAL-344 (1): `USER_RAM_AVERAGE_ACTIVITY` unset, so the clock uncertainty
+  assumes the worst-case RAM activity. LUTAR-1 (1): in the transceiver wizard, expected. PDRC-190 (369): synchroniser
+  chains whose stages are not placed in one slice, all in the clock domain crossings (`i_cc`) and the management
+  interface (`i_mib`) of `ofb0`. SYNTH-6 (69): block RAMs without a merged output register.
+- `invalid_constraints.xdc` holds only its header: every constraint applies to the implemented design.
+
+No check reports an error, and no warning concerns a timing constraint that is not met: the timing analysis includes
+the placement of the synchronisers and the RAM paths. The memories that the RAM warnings name carried the data of the
+run, whose compressed images all passed the decoding check (section 5).
 
 ## 3. Set-up
 
 - The AMD VCK190 evaluation board, boot mode JTAG, the device image of section 1 programmed with the Vivado Hardware
-  Manager; the reference clock of the option of the build (section 5 of the procedure).
+  Manager; the reference clock of the option of the build, option A: the Si570 at 100.000 MHz after power-up
+  (section 5 of the procedure).
 - The far end: a commercial SpaceFibre interface in a PCIe test computer, one port of four lanes at 6.25 Gbit/s,
   8B/10B, scrambling on, connected to QSFP1 of the board. The test computer runs `sw/hardware_test.py` and reaches the
   system only over this link: RMAP on virtual channel 0, Space Packets on virtual channel 1.
@@ -130,8 +218,9 @@ controller and the ECC monitors; TMR voting is not observable on the board.
 
 ## 8. Conclusion per core
 
-The run passed every test case on the board, with the deviations of section 6, none of which failed a pass criterion.
-It is the TRL 4 hardware evidence of each core for the functions that ran on the board:
+The system was synthesised and implemented for the VCK190 with every timing constraint met (section 2), and the run
+passed every test case on the board, with the deviations of section 6, none of which failed a pass criterion. Build
+and run are the TRL 4 hardware evidence of each core for the functions that ran on the board:
 
 | Core | Functions on the board |
 | --- | --- |
@@ -663,3 +752,19 @@ A test case exercises these requirements of the cores on the board; its checks a
 | TC-RS-HW-18 TC-RS-HW-13 | ocp3 | 2 | 393216 | 318748 | 6.485 | 2 within the maximum error |
 
 Rate of TC-RS-HW-09: 32 images, 12582912 bytes of samples, 7039684 bytes compressed; transfer 0.011 s from the first submission to the last packet received: 9.184 Gbit/s of samples, 9.196 Gbit/s of link packets to the system and 5.151 Gbit/s from it. Not timed: the images and packets built before, the conversion of the 1736 packets received (0.115 s) and the checks after
+
+## Appendix B. Build records
+
+The files of `results/` of the build of the device image of section 1 (section 9 of the procedure), on which sections
+1 and 2 are based:
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `build_info.txt` | 806 | `81f124b5c7a694f322c7b99543cdf124cd836f2318ae7a29508002b47f8cf582` |
+| `timing_summary.rpt` | 60861 | `b4ac786350adf67a55d57d3941021bba128ea47674bb64955f2c35b8c1c1deb9` |
+| `utilization.rpt` | 13706 | `b61c7b306bcd03154f5769d68c4baf0c6976b662a7a30f85c5574fac25b611d1` |
+| `utilization_hierarchical.rpt` | 14303 | `9f039c60cff19c51cac8e42a2e907685211244b727d0352bf6d548b57022048a` |
+| `drc.rpt` | 570127 | `8e964a0c334c52e294b680b10c2f119afebda2634a65aa5c36e8eae54c473f2e` |
+| `methodology.rpt` | 175221 | `afdedcec90a46b4fe9064d1945b5d0bdd266f2fd9330d6cc0573a0d2ad63c089` |
+| `invalid_constraints.xdc` | 352 | `bb816b3e6ff4d62a39617667f9e495ba71e7a198e4d1a6e5eb38f984f4a67085` |
+| `spfi_compress_vck190_top.pdi` | 7086080 | `79d67184c2569e59b39daf24ee2794af16e52f72260a7d454d03254629cbe58c` |
