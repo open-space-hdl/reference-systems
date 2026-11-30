@@ -42,6 +42,11 @@ The hardware test and the simulation share their test cases and differ in size o
 
 Every error path of the channel (the abort after the Data Loss Indicator, the image without its end mark, the
 discarded SDUs and the counters) is thus simulated at the configuration of the device image, two channels per case.
+TC-RS-HW-12, 13, 14 and 16 send a round of images after the event they provoke: in the `lab` profile one image of the
+generics per channel, in the `sim` profile one image of at most 64 x 16 x 8 samples on each of channels 0 and 3,
+committed through the runtime configuration before it and followed by a COMMIT of the values of the generics.
+TC-RS-HW-11, 15 and 17 send no images. The far-end link reset of TC-RS-HW-12 is a step of the far end of the bench, as
+in spfi_compress ([its sim/README.md](../../spfi_compress/sim/README.md), section "Profiles and test cases").
 TC-RS-HW-09 measures the sustained rate of the test equipment and runs on hardware only; in simulation, TC-RS-HW-06
 shows the data path with the four compressors in parallel. The procedure takes the expected compressed images from
 the reference model of OpenCompact, for an image that ended with an error the compressed image of the samples that
@@ -168,9 +173,9 @@ of the lab run in GHDL (above).
 
 In simulation, `VC_BW_OVER` and `VC_BW_UNDER` of `ofb0` hold 'U' until they are cleared, and a read of them leaves the
 RMAP reply on the link without end, while the link stays up (spfi_compress, sim/README.md, section "Known issue: the
-bandwidth flags of OpenFibre v0.1.4 in simulation"). In the `sim` profile TC-RS-HW-19 and 22, the first test cases
-that read the flags, write both with ones before they read them (`clear_bw_flags` of the profile,
-`systest.clear_bw_flags`, once per run).
+bandwidth flags of OpenFibre v0.1.4 in simulation"). In the `sim` profile TC-RS-HW-01 writes both with ones before
+the baseline of the error registers reads them (`clear_bw_flags` of the profile, `systest.clear_bw_flags`, once per
+run).
 
 Every test case that can be the first one of a run to read these flags calls `systest.clear_bw_flags` before it reads
 them. The run against the model does not show the 'U', so a test case without this step fails only in the system

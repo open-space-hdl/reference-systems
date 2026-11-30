@@ -1,8 +1,8 @@
 # spfi_encrypt: System Testbench
 
 The system testbench runs the [hardware test](../targets/vck190/docs/hardware_test.md) of spfi_encrypt in simulation:
-the same test cases TC-RS-HW-01 to 07, 19, 22, 23 and 18, with the same requests and the same pass criteria, against
-the generated top level of the system instead of the board.
+the same test cases TC-RS-HW-01 to 09, 11 to 17, 19, 22, 23 and 18, with the same requests and the same pass criteria,
+against the generated top level of the system instead of the board.
 
 ## Structure
 
@@ -63,14 +63,23 @@ test is virtual channel 0 (RMAP), channel 1 is virtual channel 1 (Space Packets)
 The hardware test and the simulation share their test cases and differ in size only (`PROFILES` of
 `sw/hardware_test.py`):
 
-| Profile | Space Packets in TC-RS-HW-06 | Use |
-| --- | --- | --- |
-| `lab` | 40 | Hardware test |
-| `sim` | 8 | System simulation |
+| Profile | Space Packets in TC-RS-HW-06 | Space Packets of 8186 bytes per channel in TC-RS-HW-09 | Use |
+| --- | --- | --- | --- |
+| `lab` | 40 | 384 | Hardware test |
+| `sim` | 8 | 2 | System simulation |
 
 Both profiles start TC-RS-HW-06 with the boundary cases: 1 byte, one byte less than a chunk, a chunk, one byte more
 than a chunk, and the longest Space Packet that the receive buffer of `spp0` holds; the further packets have random
-lengths. A test case can run on its own: the selection adds the test cases it builds on (TC-RS-HW-06 needs the
+lengths. TC-RS-HW-08 is the same in both profiles: per channel eight Space Packets of random lengths, three of them
+left out. TC-RS-HW-12, 13, 14 and 16 send one Space Packet of 4097 bytes per channel after the event they provoke;
+TC-RS-HW-11, 15 and 17 send none. TC-RS-HW-09 measures the sustained rate of the test equipment on hardware; in
+simulation it checks the chunks and the counters of two of the longest Space Packets per channel sent to all channels
+at once, and the rate it records is that of the simulation host.
+
+The far-end link reset of TC-RS-HW-12, which the test equipment makes at its port, is a step of the far end of the
+bench: it writes `DL_CTRL.LINK_RESET` (with `DATA_SCRAMBLED` kept) into its own register map, waits 100 us on the
+virtual channel of RMAP, where no packet may arrive, and waits until its link is initialised again (the operations
+`mibw`, `quiet` and `mibp` of `stimulus.txt`, [sim/README.md](../../../sim/README.md)). A test case can run on its own: the selection adds the test cases it builds on (TC-RS-HW-06 needs the
 configuration of TC-RS-HW-05, TC-RS-HW-07 the configuration and the traffic). Every simulation starts with the reset
 and the link initialisation.
 
@@ -191,9 +200,9 @@ little shorter than that of the transceiver model (model description of OpenFibr
 
 In simulation, `VC_BW_OVER` and `VC_BW_UNDER` of `ofb0` hold 'U' until they are cleared, and a read of them leaves the
 RMAP reply on the link without end, while the link stays up (spfi_compress, sim/README.md, section "Known issue: the
-bandwidth flags of OpenFibre v0.1.4 in simulation"). In the `sim` profile TC-RS-HW-19 and 22, the first test cases
-that read the flags, write both with ones before they read them (`clear_bw_flags` of the profile,
-`systest.clear_bw_flags`, once per run).
+bandwidth flags of OpenFibre v0.1.4 in simulation"). In the `sim` profile TC-RS-HW-01 writes both with ones before
+the baseline of the error registers reads them (`clear_bw_flags` of the profile, `systest.clear_bw_flags`, once per
+run).
 
 Every test case that can be the first one of a run to read these flags calls `systest.clear_bw_flags` before it reads
 them. The run against the model does not show the 'U', so a test case without this step fails only in the system
