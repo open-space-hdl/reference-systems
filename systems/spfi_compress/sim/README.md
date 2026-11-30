@@ -155,6 +155,23 @@ well.
   TC-RS-HW-13 lane 3 counts 1 receiver reset and the other lanes none; at the end of simulation 2 every lane counts 0
   receiver resets and has CDR lock.
 
+Simulations 2 and 5 ran again on 2026-11-30 with the restart check and the traffic check of TC-RS-HW-12 (hardware test
+procedure, section 8), with the versions of the cores that the system file of v0.3.1 pins (OpenFibre v0.1.5,
+OpenRMAP v0.1.2, OpenSPP v0.2.1, OpenCompact v0.3.2, Open Logic FT 4.8.0-ft.2), same profile, seed and clock:
+
+| Simulation | Test cases, in their order | Result | Simulated time | Wall-clock time |
+| --- | --- | --- | --- | --- |
+| 2 | TC-RS-HW-01, 05, 10, 11, 12, 14, 15, 16, 13, 17 | 10 of 10 pass | 4452.8 us | 2.9 h |
+| 5 | TC-RS-HW-01 to 05, 10, 18 | 7 of 7 pass | 2788.4 us | 1.7 h |
+
+- TC-RS-HW-12 takes 645.7 us of simulated time: the restart check reads and clears every error register before the
+  images. It records `DL_ERRORS` 0x00000020 (`FAR_END_LINK_RESET` alone), `ML_ALIGN_TIMEOUTS` 0 and `DL_RETRIES` 0
+  against their bound of 1, `ML_MISALIGNED` 1, and on every lane `LANE_EVENTS` 0x58 and 3 receiver resets without an
+  initialisation timeout; every other error register reads 0. The traffic check after the images finds every error
+  register at 0.
+- The requests of simulation 5 do not change with the split check (the stimulus guard finds them byte-equal to those
+  of the evidence of v0.3.0); it passes with the code of the split check.
+
 ### xsim
 
 xsim of Vivado 2025.2 with the transceiver model at both ends, profile `sim`, seed 1, reference clock 100 MHz and
