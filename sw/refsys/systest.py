@@ -583,35 +583,48 @@ def clear_bw_flags(regs: Registers, ctx: Context) -> None:
 
 
 def caused(regs: Registers, ctx: Context, label: str, expected: dict[str, int] | None = None,
-           allowed: dict[str, int] | None = None) -> dict[str, int]:
+           allowed: dict[str, int] | None = None, limits: dict[str, int] | None = None,
+           baseline: dict[str, int] | None = None) -> dict[str, int]:
     """The end of a test case that provokes errors on purpose: the error registers it targets hold the expected
     values (expected: the error bits of the register, by name), those it may move hold any value in their allowed
-    bits (allowed: bits by name, errorstate.ALL for any value), and every other error register is still 0 (a leaky
-    counter at most its baseline). A register can be in both: its allowed bits may then be set besides the expected
-    value (the bits of DL_ERRORS that a restart of the link sets besides FAR_END_LINK_RESET). The values are
-    recorded, then every error register is cleared. Returns the values read."""
+    bits (allowed: bits by name, errorstate.ALL for any value), the counters with a bound count at most up to it
+    (limits: the highest count by name), and every other error register is still 0 (a leaky counter at most its
+    value in baseline, by default the baseline of TC-RS-HW-01). A register can be in both expected and allowed: its
+    allowed bits may then be set besides the expected value (the bits of DL_ERRORS that a restart of the link sets
+    besides FAR_END_LINK_RESET). The values are recorded, then every error register is cleared. Returns the values
+    read: the baseline of a check that follows the clear (a leaky counter keeps the value read)."""
     items = ctx.system.error_registers()
     by_name = {r.name: r for r in items if isinstance(r, errorstate.Register)}
     state = errorstate.read_state(regs, items)
-    record(ctx, f"{label} error registers: {error_record(state, expected or {}, allowed or {})}")
+    record(ctx, f"{label} error registers: {error_record(state, expected or {}, allowed or {}, limits or {})}")
     for name, value in (expected or {}).items():
         got = state[name] & by_name[name].errors & ~(allowed or {}).get(name, 0)
         check(got == value, f"{name} 0x{state[name]:08X}, expected 0x{value:08X} in its error bits")
-    targeted = dict(allowed or {}) | {name: errorstate.ALL for name in expected or {}}
-    problems = errorstate.unexpected(items, state, targeted, ctx.baseline)
+    over = [f"{name} {state[name]} (at most {limit})" for name, limit in (limits or {}).items()
+            if state[name] > limit]
+    check(not over, f"error registers above their bounds: {', '.join(over)}")
+    targeted = (dict(allowed or {}) | {name: errorstate.ALL for name in expected or {}}
+                | {name: errorstate.ALL for name in limits or {}})
+    problems = errorstate.unexpected(items, state, targeted, ctx.baseline if baseline is None else baseline)
     check(not problems, f"error registers that the test case does not target: {', '.join(problems)}")
     errorstate.clear_state(regs, items)
     return state
 
 
-def error_record(state: dict[str, int], expected: dict[str, int], allowed: dict[str, int]) -> str:
+def error_record(state: dict[str, int], expected: dict[str, int], allowed: dict[str, int],
+                 limits: dict[str, int] | None = None) -> str:
     """The error registers at the end of a test case that provokes errors (caused), for its record: those it expects
-    to hold a value, those it allows to move that do, and the others that hold a value (none when it passes)."""
+    to hold a value, those it allows to move that do, the counters with a bound with their counts and bounds (only
+    when there are such counters), and the others that hold a value (none when it passes)."""
+    limits = limits or {}
     expects = ", ".join(f"{name} 0x{state.get(name, 0):08X}" for name in expected) or "none"
     moved = ", ".join(f"{name} 0x{state[name]:08X}" for name in allowed
-                      if state.get(name) and name not in expected) or "none"
-    others = errorstate.nonzero({n: v for n, v in state.items() if n not in expected and n not in allowed})
-    return f"expected {expects}; allowed to move: {moved}; others: {others}"
+                      if state.get(name) and name not in expected and name not in limits) or "none"
+    bounded = ", ".join(f"{name} {state.get(name, 0)} (at most {limit})" for name, limit in limits.items())
+    others = errorstate.nonzero({n: v for n, v in state.items()
+                                 if n not in expected and n not in allowed and n not in limits})
+    return (f"expected {expects}; allowed to move: {moved}; " + (f"bounded: {bounded}; " if limits else "")
+            + f"others: {others}")
 
 
 def check_link_state(regs: Registers, ctx: Context) -> None:
