@@ -16,6 +16,10 @@ no received packet (RX_PACKETS) and delivers nothing to a receive port:
 
 The test APIDs lie outside the input APIDs of the set-up; the entry of NO_PATH_APID is disabled for the case and
 restored to the path default afterwards (enabled, to port 0, no continuity check).
+
+After the discards a round of traffic of the system takes the normal paths that the other test cases do not take
+(sequence_round): the wrap of the Packet Sequence Counts of an input and of an output APID, a skipped count without the
+continuity check and the round robin of the send ports.
 """
 
 from dataclasses import dataclass
@@ -109,3 +113,38 @@ def discards(regs: Registers, ctx) -> dict[str, int]:
               f"{' '.join(f'{counts[r]:08X}' for r in ERR_RX)}")
     write_entry(regs, node, NO_PATH_APID, PATH_DEFAULT)
     return {f"{s.node}.{name}": value for name, value in counts.items() if value}
+
+
+def sequence_round(regs: Registers, ctx, first, last, traffic, continuity: bool) -> None:
+    """The round of TC-RS-HW-16 through the normal paths that the other test cases do not take, on the channels first
+    and last of the round of traffic of the system (traffic(regs, ctx, gap)): the input APID of first checks its
+    Packet Sequence Count from LAST 16382 (RX_TABLE_ENTRY preset), so that its count wraps from 16383 to 0 without the
+    Data Loss Indicator, and the send APID table entry of its output APID holds the count 16383, which wraps to 0; the
+    input APID of last has no continuity check and its sender skips one count; the send ports take turns
+    (CONFIG.ROUND_ROBIN 1). Afterwards CONFIG and both receive table entries are written again, with the continuity
+    check when the configuration of the system has it (continuity). The context of the system keeps the next counts
+    of its input and output APIDs (input_count, output_count)."""
+    s, setup = ctx.system, ctx.setup
+    node = s.base(s.node)
+    entry = {ch.port: SPP.field("RX_TABLE_ENTRY", "ENABLE", 1) | SPP.field("RX_TABLE_ENTRY", "PORT", ch.port)
+             for ch in (first, last)}
+    check_on = SPP.field("RX_TABLE_ENTRY", "CHECK", 1)
+    wrap = setup.input_apid_base + first.port
+    write_entry(regs, node, wrap, entry[first.port] | check_on | SPP.field("RX_TABLE_ENTRY", "VALID", 1)
+                | SPP.field("RX_TABLE_ENTRY", "LAST", 16382))
+    ctx.input_count[wrap] = 16383
+    write_entry(regs, node, setup.input_apid_base + last.port, entry[last.port])
+    tx = SPP.field("TX_TABLE_ENTRY", "ENABLE", 1) | SPP.field("TX_TABLE_ENTRY", "COUNT", 16383)
+    regs.wait(node + SPP.TABLE_STATUS, SPP.field("TABLE_STATUS", "TX_BUSY", 1), 0)
+    regs.write(node + SPP.TX_TABLE_APID, first.output_apid)
+    regs.read(node + SPP.TX_TABLE_ENTRY)
+    regs.write(node + SPP.TX_TABLE_ENTRY, tx)
+    regs.expect(node + SPP.TX_TABLE_ENTRY, tx, f"send APID table entry of APID {first.output_apid}")
+    ctx.output_count[first.output_apid] = 16383
+    config = regs.read(node + SPP.CONFIG)
+    check(not SPP.get("CONFIG", "ROUND_ROBIN", config), f"{s.node} CONFIG.ROUND_ROBIN is set: 0x{config:08X}")
+    regs.write(node + SPP.CONFIG, config | SPP.field("CONFIG", "ROUND_ROBIN", 1))
+    traffic(regs, ctx, gap=(last.port,))
+    regs.write(node + SPP.CONFIG, config)
+    for ch in (first, last):
+        write_entry(regs, node, setup.input_apid_base + ch.port, entry[ch.port] | (check_on if continuity else 0))

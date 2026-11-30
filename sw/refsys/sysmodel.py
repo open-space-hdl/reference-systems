@@ -28,7 +28,9 @@ simulation:
   section 2), key words with byte 4 n in bits 31:24, KEY_LOAD with START, IV_GEN and the slot, the load clears the
   key staging registers, IV_FIXED and IV_COUNT, the query of a slot through SLOT_QUERY and SLOT_STATUS to
   SLOT_COUNT_HI (user guide, programming sequence; register map), the dense output IV, position, ciphertext, tag
-  (user guide 4.6), one invocation per chunk, counter ENCRYPTIONS.
+  (user guide 4.6), one invocation per chunk, counter ENCRYPTIONS; a single error injected through ECC_INJECT into
+  target 0 to 10 is counted by the channel of the target (ECC_SELECT, ECC_COUNT) and sets EVENTS.ECC_SEC; a write of
+  ECC_COUNT clears the selected channel, a write of ECC_STATUS every channel and flag (register map).
 - ECC monitor: INFO with the channel count and the counter width (Open Logic FT, olo_ft_ecc_monitor_axi).
 - Pipeline reset controller (Open Logic FT, olo_ft_reset_ctrl_axi): ID, CTRL and STATUS in a register block that
   repeats every 2**AxiAddrWidth_g bytes of its window; a write of the key with all four byte enables to CTRL is a
@@ -131,6 +133,8 @@ class SystemModel(Transport):
         self.w1c = {r.address: r.clear for r in items if isinstance(r, errorstate.Register) and r.clear}
         self.rc = {r.address for r in items if isinstance(r, errorstate.Register) and r.clear == 0}
         self.selected = {r.address: r.select[0] for r in items if isinstance(r, errorstate.Register) and r.select}
+        # the counters of the channels of every AES-GCM core, through its ECC_SELECT
+        self.selected |= {s.base(c.core) + OCR.ECC_COUNT: s.base(c.core) + OCR.ECC_SELECT for c in s.cores()}
         self.ecc = {}                                     # (address of ECC_COUNT, channel): counter word
         self.clears = {c.address: c for c in items if isinstance(c, errorstate.Clear)}
         rmap0 = s.base(s.rmap)
@@ -181,6 +185,30 @@ class SystemModel(Transport):
         status = self.error_items[f"{core}.ECC_STATUS"].address
         if double:
             self.regs[status] = self.regs.get(status, 0) | 1 << channel
+
+    def _ocr_ecc(self, address: int, value: int) -> bool:
+        """ECC_INJECT, ECC_COUNT and ECC_STATUS of an AES-GCM core: a single error into a buffer of the data path
+        (targets 0 to 10) is counted at once on the channel of its target, as the traffic of the test case writes the
+        buffer, and sets EVENTS.ECC_SEC (refsys.ecctest); a write of ECC_COUNT clears the selected channel, a write of
+        ECC_STATUS every channel and flag. Returns whether the address is one of them."""
+        for ch in self.system.cores():
+            core = self.system.base(ch.core)
+            if address == core + OCR.ECC_INJECT:
+                target = OCR.get("ECC_INJECT", "TARGET", value)
+                if OCR.get("ECC_INJECT", "SINGLE", value) and target <= 10:
+                    key = (core + OCR.ECC_COUNT, target)
+                    self.ecc[key] = self.ecc.get(key, 0) + 1
+                    self.regs[core + OCR.EVENTS] = self.regs.get(core + OCR.EVENTS, 0) | OCR.field("EVENTS", "ECC_SEC",
+                                                                                                    1)
+                return True
+            if address == core + OCR.ECC_COUNT:
+                self.ecc[(address, self.regs.get(core + OCR.ECC_SELECT, 0))] = 0
+                return True
+            if address == core + OCR.ECC_STATUS:
+                self.ecc = {key: n for key, n in self.ecc.items() if key[0] != core + OCR.ECC_COUNT}
+                self.regs[address] = 0
+                return True
+        return False
 
     def _inject(self, address: int, value: int) -> bool:
         """ECC_INJECT of the SpaceFibre port, the RMAP target and the Space Packet node: the error is counted at once,
@@ -318,7 +346,7 @@ class SystemModel(Transport):
 
     def _write(self, address, value):
         node = self.system.base(self.system.node)
-        if self._inject(address, value):
+        if self._inject(address, value) or self._ocr_ecc(address, value):
             return
         if address in self.w1c:
             self.regs[address] = self.regs.get(address, 0) & ~(value & self.w1c[address])
