@@ -1,5 +1,5 @@
 {
- "_code": "the code of the pipeline reset (prst0, TC-RS-HW-19 to 23), on which the system simulations of the evidence of the next release run; sc_08 and sc_09 unchanged since 0caa839 (pull request #43); se_19, sce_19, se_22 and sce_22 with the clearing of the bandwidth flags before their first read (systest.clear_bw_flags)",
+ "_code": "the code of the pipeline reset (prst0, TC-RS-HW-19 to 23), on which the system simulations of the evidence of the next release run; sc_08 and sc_09 unchanged since 0caa839 (pull request #43); se_19, sce_19, se_22 and sce_22 with the clearing of the bandwidth flags before their first read (systest.clear_bw_flags); sc_10_17 with the restart check and the traffic check of TC-RS-HW-12",
  "_how": "sw/tests/stimulus_digest.py <system> <directory> <tests>: stimuli of profile sim, seed 1, SHA-256 over the content with LF line ends",
  "sc_01_07": {
   "system": "spfi_compress",
@@ -22,8 +22,8 @@
  "sc_10_17": {
   "system": "spfi_compress",
   "tests": "TC-RS-HW-10 TC-RS-HW-11 TC-RS-HW-12 TC-RS-HW-13 TC-RS-HW-14 TC-RS-HW-15 TC-RS-HW-16 TC-RS-HW-17",
-  "stimulus": "d80421f96087a5c25a04c0e048b7e274af4ccd6dd6c8c3baf9e8a8995395e71b",
-  "vectors": "e450cb578bae746ac6d56557a51955b9d3c6653f15198e59c3e03e89d32ce484"
+  "stimulus": "0fe87e3c888e01bd4cc627544365284bc0ba91d15f8804b7de38d954e140dc0c",
+  "vectors": "531134c7e55d512b83e722795779c4a55004e2d5ef08e146776cb5a81c44d289"
  },
  "sc_repeat": {
   "system": "spfi_compress",
