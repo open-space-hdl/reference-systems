@@ -51,6 +51,18 @@
   watchdog per start of the link; v0.3.1 accepted any count. D1 now gives the counts that the run recorded at each
   start of the link and the bound of the split check.
 
+### Versions
+
+- OpenCompact v1.0.0 (was v0.3.2), OpenRMAP v1.0.0 (was v0.1.2), OpenSPP v1.0.0 (was v0.2.1) and OpenFibre v1.0.0
+  (was v0.1.5): the releases of the cores at TRL 4, through the hardware test of spfi_compress. They change only
+  documents (changelog, README, roadmap, TRL badge, and in OpenFibre the user guide and module documents); the sources,
+  testbenches, register headers, compile orders, Open Logic pin and the reference model of OpenCompact are those of
+  the previous releases. Open Logic FT stays at 4.8.0-ft.2 and OpenCrypto at v0.1.1.
+- The systems are saved with the block catalog that names these releases (Composer 0.11.3-beta). The generated top
+  levels, constraints, compile orders and C headers change only in their comment and `source` lines; the system files
+  change in the pins, the catalog identification, the brief and the technology readiness that the catalog gives for
+  each source (TRL 4 for the four cores and Open Logic FT, TRL 3 for OpenCrypto).
+
 ## v0.3.1 (2026-11-25)
 
 A hotfix of the hardware test software of spfi_compress after the lab run of v0.3.0. The HDL, the Composer files, the
