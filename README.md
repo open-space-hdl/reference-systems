@@ -8,7 +8,7 @@ board top level per target with its constraints and build script, and a hardware
 
 ## Status
 
-Release v0.3.1 ([CHANGELOG.md](CHANGELOG.md)) with three systems. Every system has its generated top level, its core
+Release v0.4.0 ([CHANGELOG.md](CHANGELOG.md)) with three systems. Every system has its generated top level, its core
 versions and the checks of both, a system testbench and a first board target. spfi_compress passed its hardware test
 on the AMD VCK190; the hardware test of the other two systems is open.
 

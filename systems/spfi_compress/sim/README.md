@@ -172,6 +172,10 @@ OpenRMAP v0.1.2, OpenSPP v0.2.1, OpenCompact v0.3.2, Open Logic FT 4.8.0-ft.2), 
 - The requests of simulation 5 do not change with the split check (the stimulus guard finds them byte-equal to those
   of the evidence of v0.3.0); it passes with the code of the split check.
 
+The results hold for v0.4.0, which pins OpenFibre, OpenRMAP, OpenSPP and OpenCompact v1.0.0: these releases have the
+sources, testbenches, register headers and models of the versions above, the generated top level differs only in
+comment lines, and the stimulus guard finds the requests of every simulation unchanged.
+
 ### xsim
 
 xsim of Vivado 2025.2 with the transceiver model at both ends, profile `sim`, seed 1, reference clock 100 MHz and
