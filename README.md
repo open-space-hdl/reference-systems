@@ -8,15 +8,15 @@ board top level per target with its constraints and build script, and a hardware
 
 ## Status
 
-Release v0.3.1 ([CHANGELOG.md](CHANGELOG.md)) with three systems. Every system has its generated top level, its core
-versions and the checks of both, a system testbench and a first board target. The hardware test of the systems is
-open.
+Release v0.4.0 ([CHANGELOG.md](CHANGELOG.md)) with three systems. Every system has its generated top level, its core
+versions and the checks of both, a system testbench and a first board target. spfi_compress passed its hardware test
+on the AMD VCK190; the hardware test of the other two systems is open.
 
 | System | Function | Generated top | Simulation | Targets |
 | --- | --- | --- | --- | --- |
 | [spfi_encrypt](systems/spfi_encrypt/README.md) | SpaceFibre node with an RMAP target and four AES-GCM encryption channels for Space Packets | generated, checked against the Composer | test cases of the hardware test pass in GHDL with the behavioural model of the adapter; link, RMAP and configuration pass in xsim with the AMD transceiver model | AMD VCK190 (board top, constraints, build script). Not yet built from this release; synthesis, timing and the hardware test follow, with results in a later release |
 | [spfi_compress_encrypt](systems/spfi_compress_encrypt/README.md) | SpaceFibre node that compresses images with CCSDS 123.0-B-2 and encrypts the compressed images with AES-GCM in four channels | generated, checked against the Composer | test cases of the compression and of lost data pass in GHDL with the behavioural model of the adapter; link, RMAP and configuration pass in xsim with the AMD transceiver model | AMD VCK190 (board top, constraints, build script). Not yet built from this release; synthesis, timing and the hardware test follow, with results in a later release |
-| [spfi_compress](systems/spfi_compress/README.md) | SpaceFibre node that compresses images with CCSDS 123.0-B-2 in four channels and sends every compressed image in Space Packets of 4096 bytes | generated, checked against the Composer | all test cases of the hardware test pass in GHDL with the behavioural model of the adapter; link, RMAP and configuration pass in xsim with the AMD transceiver model | AMD VCK190 (board top, constraints, build script). Not yet built from this release; synthesis, timing and the hardware test follow, with results in a later release |
+| [spfi_compress](systems/spfi_compress/README.md) | SpaceFibre node that compresses images with CCSDS 123.0-B-2 in four channels and sends every compressed image in Space Packets of 4096 bytes | generated, checked against the Composer | all test cases of the hardware test pass in GHDL with the behavioural model of the adapter; link, RMAP and configuration pass in xsim with the AMD transceiver model | AMD VCK190 (board top, constraints, build script): built with every timing constraint met, 23 of 23 test cases of the hardware test passed on the board ([hardware test report](systems/spfi_compress/targets/vck190/docs/hardware_test_report.md)) |
 
 ## Layout
 

@@ -15,7 +15,7 @@ RMAP node, Space Packet node, framers and AES-GCM cores are those of spfi_encryp
 | --- | --- |
 | Composer file ([spfi_compress_encrypt.composer.json](spfi_compress_encrypt.composer.json)) | complete; the Composer reports one warning per channel, see [Aborted images](#aborted-images) |
 | Generated top level (`hdl/`) | exported from the Composer file |
-| System testbench ([sim/](sim/README.md)) | TC-RS-HW-01 to 06, 10 and 18 pass in GHDL at the system clock of 150 MHz, TC-RS-HW-06 with images of the size of the lab; TC-RS-HW-08 at the image size of the lab passed with the cores of v0.1.0; TC-RS-HW-01 to 05 pass in xsim with the AMD transceiver model at the clocks of the default device image |
+| System testbench ([sim/](sim/README.md)) | TC-RS-HW-01 to 06 and 10 to 23 pass in GHDL at the system clock of 150 MHz, TC-RS-HW-06 with images of the size of the lab; TC-RS-HW-08 at the image size of the lab passed with the cores of v0.1.0; TC-RS-HW-01 to 05 pass in xsim with the AMD transceiver model at the clocks of the default device image |
 | AMD VCK190 target ([targets/vck190](targets/vck190/README.md)) | board top level, constraints and build script as in spfi_encrypt. Not yet built from this release; synthesis, timing and the hardware test follow, with results in a later release |
 | Hardware test ([procedure](targets/vck190/docs/hardware_test.md), [sw/hardware_test.py](sw/hardware_test.py)) | test cases against a STAR-Ultra PCIe as the far end, checked against a software model of the system; not run on hardware yet |
 
@@ -218,3 +218,11 @@ compressor must refuse with CFG_ERROR while the configuration stays pending. Eve
 the image of the reference model for the values committed before it; the configuration of each image comes from
 `runtime_image_cfg` of OpenCompact (`tools/ocp_configs.py`), which builds the expected images of its own runtime
 testbench. Channels 1 and 2 must ignore the writes of the runtime registers.
+
+TC-RS-HW-11 to TC-RS-HW-17 check the error handling of the SpaceFibre port, the RMAP target and the Space Packet node
+and the protection of their memories and of the buffers of the AES-GCM cores, as in spfi_compress: registers of the
+port written and read back, a link reset from the far end, a lane that leaves the link and rejoins, memory errors
+injected through the `ECC_INJECT` registers of `ofb0`, `rmap0`, `spp0` and `ocr0`, RMAP commands and Space Packets that
+the blocks refuse or discard, and at the end of the run the error registers of every block, which must not have
+counted since the baseline of TC-RS-HW-01. Section 10 of the [hardware test](targets/vck190/docs/hardware_test.md)
+lists the error registers and the requirements of the cores that these test cases exercise.

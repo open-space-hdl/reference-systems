@@ -50,7 +50,8 @@ def test_report_lists_the_receiver_reset_records_of_every_lane(tmp_path):
     report = (tmp_path / vectors.REPORT).read_text(encoding="utf-8").splitlines()
     records = report[report.index("Recorded values (no pass criteria)") + 1:]
     lanes = [f"{SYSTEM.port} lane {n}" for n in range(SYSTEM.lanes)]
-    assert [r.split(":")[0].strip() for r in records] == lanes + ["pipeline reset at the start of the run"]
+    baseline = "error registers after link-up, before the baseline clears them (no pass criterion)"
+    assert [r.split(":")[0].strip() for r in records] == lanes + ["pipeline reset at the start of the run", baseline]
     assert all("RX_RESETS 0, initialisation timeouts 0" in r for r in records[:SYSTEM.lanes])
 
 
@@ -59,8 +60,11 @@ def test_stimulus_waits_for_the_link_and_marks_every_test_case(tmp_path):
     ops = [t.split() for t in (tmp_path / vectors.STIMULUS).read_text(encoding="utf-8").splitlines()
            if t and not t.startswith("#")]
     assert ops[0][0] == "mibp" and int(ops[0][1], 16) == ht.OFB.DL_STATUS and ops[-1] == ["end"]
-    # the system starts the link: the far end writes no register of its MIB
-    assert not any(op[0] == "mibw" for op in ops)
+    # the system starts the link: the far end writes a register of its MIB only for its link reset of TC-RS-HW-12, which
+    # TC-RS-HW-18 runs again
+    marks = [i for i, op in enumerate(ops) if op[0] == "mark"]
+    writes = [ops[max(m for m in marks if m < i)][1] for i, op in enumerate(ops) if op[0] == "mibw"]
+    assert writes == ["TC-RS-HW-12", "TC-RS-HW-18"]
     assert [op[1] for op in ops if op[0] == "mark"] == [ht.test_name(t) for t in ht.TESTS]
     # every command on the RMAP channel left without the path address of the routing switch
     assert all(not op[3].startswith(SETUP.rmap_path.hex()) for op in ops if op[0] == "send" and op[1] == "0")

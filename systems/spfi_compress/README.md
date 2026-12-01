@@ -17,8 +17,8 @@ place of the framer and the AES-GCM core of every channel.
 | Composer file ([spfi_compress.composer.json](spfi_compress.composer.json)) | complete; the Composer reports one warning per channel, see [Aborted images](#aborted-images) |
 | Generated top level (`hdl/`) | exported from the Composer file |
 | System testbench ([sim/](sim/README.md)) | TC-RS-HW-01 to 18 pass in GHDL at the system clock of 150 MHz, TC-RS-HW-06, 08 and 09 with images of the size of the lab; TC-RS-HW-01 to 05 pass in xsim with the AMD transceiver model at the clocks of the default device image |
-| AMD VCK190 target ([targets/vck190](targets/vck190/README.md)) | board top level, constraints and build script as in spfi_compress_encrypt. Not yet built from this release; synthesis, timing and the hardware test follow, with results in a later release |
-| Hardware test ([procedure](targets/vck190/docs/hardware_test.md), [sw/hardware_test.py](sw/hardware_test.py)) | test cases against a STAR-Ultra PCIe as the far end, checked against a software model of the system; not run on hardware yet |
+| AMD VCK190 target ([targets/vck190](targets/vck190/README.md)) | board top level, constraints and build script as in spfi_compress_encrypt; built from v0.3.0, whose HDL, constraints and build script are those of v0.4.0 apart from comment lines, with every timing constraint met (WNS 0.529 ns, WHS 0.013 ns): [hardware test report](targets/vck190/docs/hardware_test_report.md), section 2 |
+| Hardware test ([procedure](targets/vck190/docs/hardware_test.md), [sw/hardware_test.py](sw/hardware_test.py)) | test cases against a STAR-Ultra PCIe as the far end, checked against a software model of the system; 23 of 23 passed on the VCK190 on 2026-11-25 (reference-systems v0.3.1, openspacehdl 0.2.1): [hardware test report](targets/vck190/docs/hardware_test_report.md) |
 
 ## Blocks
 
@@ -236,6 +236,8 @@ TC-RS-HW-11 to TC-RS-HW-17 check the error handling of the SpaceFibre port, the 
 and the protection of their memories: registers of the port written and read back, a link reset from the far end, a
 lane that leaves the link and rejoins, memory errors injected through the `ECC_INJECT` registers, RMAP commands and
 Space Packets that the blocks refuse or discard, and at the end of the run the error registers of every block, which
-must not have counted since the baseline of TC-RS-HW-01. Section 10 of the
-[hardware test](targets/vck190/docs/hardware_test.md) lists per core the requirements that the test cases exercise
-and those they do not.
+must not have counted since the baseline of TC-RS-HW-01. After the link reset from the far end (TC-RS-HW-12) the
+error registers are checked twice: right after the link is back, where the restart may cost at most one expiry of the
+alignment watchdog of OpenFibre and one retry, and after the images that follow, where no error register may have
+moved (section 8 of the [hardware test](targets/vck190/docs/hardware_test.md)). Section 10 of the hardware test lists
+per core the requirements that the test cases exercise and those they do not.

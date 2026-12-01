@@ -80,8 +80,7 @@ OCR_IV = ("IV_FIXED", "IV_COUNT_LO", "IV_COUNT_HI")
 OCR_SLOT = ("SLOT_STATUS", "SLOT_FIXED", "SLOT_COUNT_LO", "SLOT_COUNT_HI")
 
 # Error counters of the AES-GCM core, 0 after a run without errors
-OCR_ERRORS = ("ERR_AUTH", "ERR_FORMAT", "ERR_KEY", "ERR_IV_MODE", "ERR_IV_EXHAUSTED", "ERR_LENGTH", "ERR_ECC",
-              "ERR_OVERFLOW")
+OCR_ERRORS = errorstate.OCR_ERRORS
 
 # The pipeline reset controller olo_ft_reset_ctrl_axi (Open Logic FT 4.7.0-ft.12, doc/ft/olo_ft_reset_ctrl_axi.md),
 # which has no C header: ID; CTRL, where a write of the key (Key_g) with all four byte enables is a command and any
@@ -108,6 +107,7 @@ class System:
         f = self.file = SystemFile(path)
         self.node = f.instance_of_block("openspp/spp_core")
         self.rmap = f.instance_of_block("openrmap/omap_core")
+        self.rmap_windows = f.generic(self.rmap, "Windows_g")
         self.port = f.instance_of_block("openfibre/ofb_core")
         self.lanes = f.generic(self.port, "NumLanes_g")
         self.num_vcs = f.generic(self.port, "NumVc_g")
@@ -170,12 +170,14 @@ class System:
         return address if address < self.decoded_bytes() else None
 
     def error_registers(self) -> list:
-        """The error and memory error registers of the SpaceFibre port, the RMAP target, the Space Packet node and the
-        ECC monitor (refsys.errorstate); a system adds those of its own blocks."""
+        """The error and memory error registers of the SpaceFibre port, the RMAP target, the Space Packet node, the
+        ECC monitor and, in a system that encrypts, the AES-GCM cores (refsys.errorstate); a system adds those of its
+        own blocks."""
         return (errorstate.ofb_registers(OFB, self.port, self.base(self.port), self.lanes, self.num_vcs)
                 + errorstate.omap_registers(OMAP, self.rmap, self.base(self.rmap))
                 + errorstate.spp_registers(SPP, self.node, self.base(self.node))
-                + errorstate.edac_registers(self.ecc, self.base(self.ecc), self.ecc_channels))
+                + errorstate.edac_registers(self.ecc, self.base(self.ecc), self.ecc_channels)
+                + [r for c in self.cores() for r in errorstate.ocr_registers(OCR, c.core, self.base(c.core))])
 
 
 def generic_value(value, width: int = 32) -> int:
@@ -443,17 +445,31 @@ def rate_text(transfer: dict, samples: int, compressed: int, images: int) -> str
     """The rate of a timed exchange of images (TC-RS-HW-09, Context.transfer): the time of the transfer alone, from the
     submission of its first operation to the arrival of its last packet, and the rates of the samples and of the link
     packets in both directions over it. Against the system model the time is that of the model and gives no rate."""
+    return transfer_rate(transfer, f"{images} images, {samples} bytes of samples, {compressed} bytes compressed",
+                         samples, "samples", "the images and packets")
+
+
+def packet_rate_text(transfer: dict, packets: int, data: int, chunks: int) -> str:
+    """The rate of a timed exchange of Space Packets that come back as encrypted chunks (TC-RS-HW-09 of a system that
+    only encrypts, Context.transfer): as rate_text, with the rate of the packet data."""
+    return transfer_rate(transfer, f"{packets} Space Packets, {data} bytes of packet data, {chunks} chunks", data,
+                         "packet data", "the packets")
+
+
+def transfer_rate(transfer: dict, head: str, payload: int, what: str, built: str) -> str:
+    """The record of the rate of a timed exchange (Context.transfer): head, what was exchanged; the time of the
+    transfer alone and over it the rate of payload bytes of what and of the link packets in both directions; built,
+    what was built before the transfer."""
     t = transfer["timing"]
-    text = (f"{images} images, {samples} bytes of samples, {compressed} bytes compressed; transfer {t.wire_s:.3f} s "
-            "from the first submission to the last packet received")
+    text = f"{head}; transfer {t.wire_s:.3f} s from the first submission to the last packet received"
     if not t.device:
         return f"{text}: the far end is the system model, whose time is no rate of the system"
 
     def gbit(n: int) -> str:
         return f"{8 * n / t.wire_s / 1e9:.3f} Gbit/s"
 
-    return (f"{text}: {gbit(samples)} of samples, {gbit(transfer['sent'])} of link packets to the system and "
-            f"{gbit(transfer['received'])} from it. Not timed: the images and packets built before, the conversion of "
+    return (f"{text}: {gbit(payload)} of {what}, {gbit(transfer['sent'])} of link packets to the system and "
+            f"{gbit(transfer['received'])} from it. Not timed: {built} built before, the conversion of "
             f"the {t.items} packets received ({t.convert_s:.3f} s) and the checks after")
 
 
@@ -583,35 +599,48 @@ def clear_bw_flags(regs: Registers, ctx: Context) -> None:
 
 
 def caused(regs: Registers, ctx: Context, label: str, expected: dict[str, int] | None = None,
-           allowed: dict[str, int] | None = None) -> dict[str, int]:
+           allowed: dict[str, int] | None = None, limits: dict[str, int] | None = None,
+           baseline: dict[str, int] | None = None) -> dict[str, int]:
     """The end of a test case that provokes errors on purpose: the error registers it targets hold the expected
     values (expected: the error bits of the register, by name), those it may move hold any value in their allowed
-    bits (allowed: bits by name, errorstate.ALL for any value), and every other error register is still 0 (a leaky
-    counter at most its baseline). A register can be in both: its allowed bits may then be set besides the expected
-    value (the bits of DL_ERRORS that a restart of the link sets besides FAR_END_LINK_RESET). The values are
-    recorded, then every error register is cleared. Returns the values read."""
+    bits (allowed: bits by name, errorstate.ALL for any value), the counters with a bound count at most up to it
+    (limits: the highest count by name), and every other error register is still 0 (a leaky counter at most its
+    value in baseline, by default the baseline of TC-RS-HW-01). A register can be in both expected and allowed: its
+    allowed bits may then be set besides the expected value (the bits of DL_ERRORS that a restart of the link sets
+    besides FAR_END_LINK_RESET). The values are recorded, then every error register is cleared. Returns the values
+    read: the baseline of a check that follows the clear (a leaky counter keeps the value read)."""
     items = ctx.system.error_registers()
     by_name = {r.name: r for r in items if isinstance(r, errorstate.Register)}
     state = errorstate.read_state(regs, items)
-    record(ctx, f"{label} error registers: {error_record(state, expected or {}, allowed or {})}")
+    record(ctx, f"{label} error registers: {error_record(state, expected or {}, allowed or {}, limits or {})}")
     for name, value in (expected or {}).items():
         got = state[name] & by_name[name].errors & ~(allowed or {}).get(name, 0)
         check(got == value, f"{name} 0x{state[name]:08X}, expected 0x{value:08X} in its error bits")
-    targeted = dict(allowed or {}) | {name: errorstate.ALL for name in expected or {}}
-    problems = errorstate.unexpected(items, state, targeted, ctx.baseline)
+    over = [f"{name} {state[name]} (at most {limit})" for name, limit in (limits or {}).items()
+            if state[name] > limit]
+    check(not over, f"error registers above their bounds: {', '.join(over)}")
+    targeted = (dict(allowed or {}) | {name: errorstate.ALL for name in expected or {}}
+                | {name: errorstate.ALL for name in limits or {}})
+    problems = errorstate.unexpected(items, state, targeted, ctx.baseline if baseline is None else baseline)
     check(not problems, f"error registers that the test case does not target: {', '.join(problems)}")
     errorstate.clear_state(regs, items)
     return state
 
 
-def error_record(state: dict[str, int], expected: dict[str, int], allowed: dict[str, int]) -> str:
+def error_record(state: dict[str, int], expected: dict[str, int], allowed: dict[str, int],
+                 limits: dict[str, int] | None = None) -> str:
     """The error registers at the end of a test case that provokes errors (caused), for its record: those it expects
-    to hold a value, those it allows to move that do, and the others that hold a value (none when it passes)."""
+    to hold a value, those it allows to move that do, the counters with a bound with their counts and bounds (only
+    when there are such counters), and the others that hold a value (none when it passes)."""
+    limits = limits or {}
     expects = ", ".join(f"{name} 0x{state.get(name, 0):08X}" for name in expected) or "none"
     moved = ", ".join(f"{name} 0x{state[name]:08X}" for name in allowed
-                      if state.get(name) and name not in expected) or "none"
-    others = errorstate.nonzero({n: v for n, v in state.items() if n not in expected and n not in allowed})
-    return f"expected {expects}; allowed to move: {moved}; others: {others}"
+                      if state.get(name) and name not in expected and name not in limits) or "none"
+    bounded = ", ".join(f"{name} {state.get(name, 0)} (at most {limit})" for name, limit in limits.items())
+    others = errorstate.nonzero({n: v for n, v in state.items()
+                                 if n not in expected and n not in allowed and n not in limits})
+    return (f"expected {expects}; allowed to move: {moved}; " + (f"bounded: {bounded}; " if limits else "")
+            + f"others: {others}")
 
 
 def check_link_state(regs: Registers, ctx: Context) -> None:

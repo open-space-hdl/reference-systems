@@ -22,6 +22,14 @@ counter of the monitor channel of every buffer counts them:
   and descriptor (monitor channels 4 and 5) and the data buffer and descriptor of send port p (monitor channels 0
   and 1) exactly 1 each; the receive and the send APID table at least 1 on the read or the scrubber channel of the
   table (6 or 7, 2 or 3), since the scrubber may read the entry first.
+- AES-GCM core, in a system that encrypts (OpenCrypto register map ECC_INJECT, ECC_SELECT and ECC_COUNT; architecture
+  of ocr_gcm): targets 0 to 9, the FIFOs of the data path (data, keystream, J0, hash, output, hash subkey,
+  descriptor, summary, result and status), which every message writes, and target 10, the release buffer of a core
+  with ReleaseBuffer_g. The core keeps one injection of its data path at a time: ocr_gcm passes the valid of every
+  injection to all of its buffers, and each buffer takes the pattern of the last one (Open Logic FT, olo_ft_ecc_encode),
+  zero for another target, so a write of ECC_INJECT replaces an injection that is still pending. The targets therefore
+  take their error one after the other, each followed by one message through the core (ocr_singles), which reads the
+  word with the error once: channel n of ECC_COUNT counts exactly 1 for target n, and EVENTS.ECC_SEC is set.
 
 Double errors (doubles), each with an outcome that the test sees:
 
@@ -36,19 +44,22 @@ Double errors (doubles), each with an outcome that the test sees:
 Not exercised, with the reason in the coverage table: the doubles of the SpaceFibre port on channels 0 to 3 (a link
 reset, packets that end with an EEP), of the RMAP target on channel 2 and of the send data buffers of the Space
 Packet node (replies and packets that end with an EEP, which the transport does not report), of the send
-descriptors and tables (an output chunk lost) and of the receive data buffer and table.
+descriptors and tables (an output chunk lost) and of the receive data buffer and table, and the doubles of the
+AES-GCM core (the chunk of the message fails and leaves with the error flag or not at all).
 """
 
 from refsys import errorstate, rmap, systest
 from refsys.spp import cptp_encode
 from refsys.spptest import space_packet
-from refsys.systest import OFB, OMAP, SPP, Registers, check
+from refsys.systest import OCR, OFB, OMAP, SPP, Registers, check
 
 OFB_SINGLES = (0, 1, 2, 3, 6, 7, 8)
 OFB_EXACT = (2, 6, 7, 8)                      # channels that count exactly 1
 OFB_PER_VC = (0, 3)                           # one buffer per VC: 1 to NumVc_g
 OFB_DOUBLES = (6, 7)
 SACRIFICE_APID = 0x021                        # the sacrificial Space Packet of the receive descriptor double
+OCR_BUFFERS = 10                              # targets 0 to 9 of the AES-GCM core: the FIFOs of its data path
+OCR_RELEASE = 10                              # target 10: the release buffer (ReleaseBuffer_g)
 
 
 def sec(regmap, value: int = 1) -> int:
@@ -80,16 +91,55 @@ def inject_singles(regs: Registers, ctx, port: int) -> None:
         regs.write(spp + SPP.ECC_INJECT, spp_inject(channel, rx))
 
 
-def check_singles(regs: Registers, ctx) -> None:
-    """After the traffic: every injected single counted (module documentation), nothing else; recorded and cleared."""
+def ocr_targets(ctx, core: str) -> list[int]:
+    """The single error targets of the AES-GCM core core that a message writes: the FIFOs of its data path and, with
+    ReleaseBuffer_g, its release buffer."""
+    release = systest.generic_value(ctx.system.file.generic(core, "ReleaseBuffer_g"))
+    return list(range(OCR_BUFFERS)) + ([OCR_RELEASE] if release else [])
+
+
+def ocr_singles(regs: Registers, ctx, core: str, message) -> None:
+    """A single error into every target of the AES-GCM core core (ocr_targets), one after the other: each injection is
+    followed by message(regs, ctx), the traffic of one message through the core, which writes every buffer of its data
+    path and takes the error before the next injection (module documentation)."""
+    base = ctx.system.base(core)
+    for target in ocr_targets(ctx, core):
+        regs.write(base + OCR.ECC_INJECT,
+                   OCR.field("ECC_INJECT", "TARGET", target) | OCR.field("ECC_INJECT", "SINGLE", 1))
+        message(regs, ctx)
+
+
+def check_ocr_singles(regs: Registers, ctx, core: str) -> None:
+    """After the traffic: the channel of every target of the AES-GCM core core counts exactly one corrected and no
+    uncorrectable error (ECC_SELECT and ECC_COUNT, ECC_SELECT back to 0 afterwards); recorded."""
+    base = ctx.system.base(core)
+    counts = {}
+    for target in ocr_targets(ctx, core):
+        regs.write(base + OCR.ECC_SELECT, target)
+        counts[target] = regs.read(base + OCR.ECC_COUNT)
+    regs.write(base + OCR.ECC_SELECT, 0)
+    systest.record(ctx, f"TC-RS-HW-14 {core} ECC_COUNT of channels {min(counts)} to {max(counts)}: "
+                   + ", ".join(f"0x{word:08X}" for word in counts.values()))
+    wrong = [f"channel {target} 0x{word:08X}" for target, word in counts.items() if word != sec(OCR)]
+    check(not wrong, f"{core} ECC_COUNT after one single error per channel: {', '.join(wrong)}, expected "
+          f"0x{sec(OCR):08X}")
+
+
+def check_singles(regs: Registers, ctx, ocr: str | None = None) -> None:
+    """After the traffic: every injected single counted (module documentation), nothing else; recorded and cleared.
+    ocr: the AES-GCM core with single errors in its data path (ocr_singles), checked first."""
     s = ctx.system
     vcs = s.num_vcs
+    if ocr:
+        check_ocr_singles(regs, ctx, ocr)
     expected = {f"{s.port}.ECC_COUNT({ch})": sec(OFB) for ch in OFB_EXACT}
     expected |= {f"{s.rmap}.ECC_COUNT({ch})": sec(OMAP) for ch in range(3)}
     expected |= {f"{s.node}.ECC_COUNT({ch})": sec(SPP) for ch in (0, 1, 4, 5)}
     expected[f"{s.port}.ECC_STATUS"] = OFB.field("ECC_STATUS", "SEC", 1)
     expected[f"{s.rmap}.EVENTS"] = OMAP.field("EVENTS", "ECC_SEC", 1)
     expected[f"{s.node}.EVENTS"] = SPP.field("EVENTS", "ECC_SEC", 1)
+    if ocr:
+        expected[f"{ocr}.EVENTS"] = OCR.field("EVENTS", "ECC_SEC", 1)
     sec_any = OFB.field("ECC_COUNT", "SEC_COUNT", OFB.ECC_COUNT_SEC_COUNT_MASK)
     spp_any = SPP.field("ECC_COUNT", "SEC", SPP.ECC_COUNT_SEC_MASK)
     allowed = {f"{s.port}.ECC_COUNT({ch})": sec_any for ch in (0, 1, 3)}

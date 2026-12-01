@@ -19,8 +19,10 @@ images, counters and errors of every channel with the model of an OpenCompact ch
 The register banks come from the header that the Composer exports with the top level
 (hdl/spfi_compress_encrypt_regs.h), the channels (receive port, compressor with its generics, framer, AES-GCM core,
 send port with its APID) and the key slots from the Composer file of the system, the register maps from the headers
-of the cores. The test cases TC-RS-HW-01 to TC-RS-HW-04, the register access and the run are those of
-sw/refsys/systest.py. The set-up and the procedure are described with the board target.
+of the cores. The test cases TC-RS-HW-01 to TC-RS-HW-04 and TC-RS-HW-11, the register access and the run are those of
+sw/refsys/systest.py, the steps of TC-RS-HW-12 and 13 those of sw/refsys/linktest.py, of TC-RS-HW-14
+sw/refsys/ecctest.py, of TC-RS-HW-15 sw/refsys/rmaptest.py and of TC-RS-HW-16 sw/refsys/spptest.py. The set-up and the
+procedure are described with the board target.
 
 TC-RS-HW-10 gives the compressors with the runtime configuration (RuntimeConfig_g) the image dimensions and error
 limit values of every image over RMAP and compares the images with the model images of these values
@@ -39,19 +41,20 @@ import itertools
 import random
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 SYSTEM_DIR = Path(__file__).resolve().parents[1]
 ROOT = SYSTEM_DIR.parents[1]
 sys.path.insert(0, str(ROOT / "sw"))
 
-from refsys import chunks, errorstate, ocp, ocptest, resettest, systest  # noqa: E402
+from refsys import (  # noqa: E402
+    chunks, ecctest, errorstate, linktest, ocp, ocptest, resettest, rmaptest, spptest, systest)
 from refsys.composer import SystemFile, instance_of  # noqa: E402
 from refsys.regs import RegisterMap  # noqa: E402
 from refsys.spp import PRIMARY_HEADER_BYTES, SpacePacket, cptp_decode, cptp_encode  # noqa: E402
 from refsys.systest import (  # noqa: E402, F401
-    DRAIN_TIMEOUT, OCR, SPP, Registers, Setup, TestFailed, check, drain, tc01_link, tc03_rmap, tc04_multi_word,
+    DRAIN_TIMEOUT, OCR, OMAP, SPP, Registers, Setup, TestFailed, check, drain, tc04_multi_word, tc11_port_registers,
     test_name)
 
 OCP = RegisterMap(systest.CORES / "opencompact" / "sw" / "ocp_regs.h", "OCP")
@@ -67,6 +70,9 @@ DATA_LOSS = 1 << 12
 
 # Assumed lowest rate of the test equipment, for the time-outs of the exchanges of images (bytes per second)
 EQUIPMENT_RATE = 20e6
+# TC-RS-HW-14: the largest dimensions (NX, NY, NZ) of the image that takes the single error of one buffer of an AES-GCM
+# core; its compressed image fits into one chunk
+OCR_PROBE_IMAGE = (8, 8, 8)
 
 
 @dataclass(frozen=True)
@@ -75,10 +81,11 @@ class Profile:
     per channel at once; TC-RS-HW-08 runs both cases of lost SDUs on every channel, or with split_lost case (a) on
     the channels of even and case (b) on those of odd number; TC-RS-HW-10 sends the full image plan of every channel
     with the runtime configuration and one image of every other channel, or without runtime_full three images of the
-    bounds (refsys.ocptest.image_plan). TC-RS-HW-20 and 22 send one image per channel, or with small only one image of
-    at most small samples (NX, NY, NZ) on each channel with the runtime configuration (reset_images). With
-    clear_bw_flags TC-RS-HW-19 and 22 clear VC_BW_OVER and VC_BW_UNDER of the SpaceFibre port before their first read
-    (systest.clear_bw_flags). The hardware test runs the lab profile, the system simulation the sim profile."""
+    bounds (refsys.ocptest.image_plan). The test cases that check the data path after a provoked event and TC-RS-HW-20
+    and 22 send one image per channel, or with small only one image of at most small samples (NX, NY, NZ) on each
+    channel with the runtime configuration (reset_images, traffic_round). With clear_bw_flags TC-RS-HW-01 clears
+    VC_BW_OVER and VC_BW_UNDER of the SpaceFibre port before their first read (systest.clear_bw_flags). The hardware
+    test runs the lab profile, the system simulation the sim profile."""
 
     name: str
     kinds: tuple[str, ...]
@@ -184,6 +191,14 @@ class System(systest.System):
     def id_offsets(self) -> dict[str, int]:
         return super().id_offsets() | {c.compressor: OCP.ID for c in self.channels}
 
+    def error_registers(self) -> list:
+        """With the memory error counters of every compressor (a write clears them). Its image and SDU error counters
+        count the errors of the input on purpose (TC-RS-HW-08); every test case with images checks them against the
+        model (check_status)."""
+        return super().error_registers() + [
+            errorstate.Register(f"{c.compressor}.{name}", self.base(c.compressor) + getattr(OCP, name))
+            for c in self.channels for name in ocp.ECC_COUNTERS]
+
 
 @dataclass
 class Traffic:
@@ -211,12 +226,14 @@ class Context(systest.Context):
 @dataclass(frozen=True)
 class Sdu:
     """An SDU of an image for channel port: lost SDUs are left out by the sender, which skips their Packet Sequence
-    Count, so that the Space Packet node sets the Data Loss Indicator of the next SDU of the APID."""
+    Count, so that the Space Packet node sets the Data Loss Indicator of the next SDU of the APID; before an SDU with
+    gap the sender skips one Packet Sequence Count and sends it (an APID without the continuity check)."""
 
     port: int
     data: bytes
     end: bool
     lost: bool = False
+    gap: bool = False
 
 
 def image_samples(ctx: Context, ch: Channel, kind: str, index: int, cfg: dict | None = None) -> list[int]:
@@ -264,7 +281,7 @@ def sdu_packets(ctx: Context, streams: dict[int, list[Sdu]], limit: int | None =
     for sdu in order[:limit]:
         ch = s.channels[sdu.port]
         apid = setup.input_apid_base + ch.port
-        count = ctx.input_count.get(apid, 0)
+        count = (ctx.input_count.get(apid, 0) + sdu.gap) & 0x3FFF
         ctx.input_count[apid] = (count + 1) & 0x3FFF
         if sdu.lost:
             ctx.pending_loss.add(apid)
@@ -405,6 +422,16 @@ def check_status(regs: Registers, ctx: Context) -> None:
     systest.ecc_counters(regs, ctx)
 
 
+def tc01_link(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-01: the link is up with all lanes, the SpaceFibre port answers over RMAP, the lanes are recorded
+    (sw/refsys/systest.py); then the baseline of the error and memory error registers of every block: recorded,
+    cleared and read again as 0 (refsys.errorstate). In a profile with clear_bw_flags VC_BW_OVER and VC_BW_UNDER are
+    cleared before the baseline reads them (systest.clear_bw_flags)."""
+    systest.tc01_link(regs, ctx)
+    systest.clear_bw_flags(regs, ctx)
+    systest.baseline(regs, ctx)
+
+
 def tc02_identification(regs: Registers, ctx: Context) -> None:
     """TC-RS-HW-02: every register window answers with the identification of its block; the status interface of
     every compressor reports the configuration of its generics. A compressor with the runtime configuration shows in
@@ -421,6 +448,17 @@ def tc02_identification(regs: Registers, ctx: Context) -> None:
             check(word == value, f"{ch.compressor} {name}: 0x{word:08X}, expected 0x{value:08X}")
         if ch in runtime:
             ocptest.check_start(regs, ctx, ch)
+
+
+def tc03_rmap(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-03: verified write and read back; a command with a wrong key is rejected (sw/refsys/systest.py). The
+    RMAP target counts the command with the wrong key (TGT_CNT_ERR2.KEY 1, EVENTS.TGT_ERROR) and no other error;
+    the error registers are cleared."""
+    systest.tc03_rmap(regs, ctx)
+    rmap = ctx.system.rmap
+    systest.caused(regs, ctx, "TC-RS-HW-03", expected={
+        f"{rmap}.TGT_CNT_ERR2": OMAP.field("TGT_CNT_ERR2", "KEY", 1),
+        f"{rmap}.EVENTS": OMAP.field("EVENTS", "TGT_ERROR", 1)})
 
 
 def tc05_configure(regs: Registers, ctx: Context) -> None:
@@ -670,18 +708,136 @@ def reset_images(regs: Registers, ctx: Context) -> tuple[list[Channel], dict[int
     return channels, images
 
 
-def reset_round(regs: Registers, ctx: Context) -> None:
-    """The round of images after the pipeline reset of TC-RS-HW-20 and 22: the images of reset_images, every one
-    complete; with small images the values of the generics are committed after them. Every compressed image equals
-    the model, the counters match."""
+def traffic_round(regs: Registers, ctx: Context, gap: tuple[int, ...] = ()) -> list[Channel]:
+    """One image per channel for the test cases that check the data path after a provoked event, and the round of
+    images after the pipeline reset of TC-RS-HW-20 and 22: the images of reset_images, every one complete; with small
+    images the values of the generics are committed after them. gap: the ports whose sender skips one Packet Sequence
+    Count before the second SDU of the image. The counters are cleared before; every compressed image comes back as
+    authenticated chunks and equals the model, the counters match. Returns the channels used."""
     clear_status(regs, ctx)
-    _, images = reset_images(regs, ctx)
-    send_images(regs, ctx, {port: sdus for port, (_, _, sdus) in images.items()})
+    channels, images = reset_images(regs, ctx)
+    streams = {}
+    for port, (_, _, sdus) in images.items():
+        if port in gap:
+            check(len(sdus) > 1, f"{ctx.system.channels[port].compressor}: an image of one SDU has no second SDU for "
+                  "the gap")
+            sdus = sdus[:1] + [replace(sdus[1], gap=True)] + sdus[2:]
+        streams[port] = sdus
+    send_images(regs, ctx, streams)
     if ctx.profile.small:
         for port in images:
             ch = ctx.system.channels[port]
             ocptest.commit(regs, ctx, ch, ocp.build_values(ch.cfg, ocp.runtime_params(ch.generics)))
     check_status(regs, ctx)
+    return channels
+
+
+def reset_round(regs: Registers, ctx: Context) -> None:
+    """The round of images after the pipeline reset of TC-RS-HW-20 and 22 (traffic_round)."""
+    traffic_round(regs, ctx)
+
+
+def tc12_far_end_link_reset(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-12: link reset from the far end, no traffic in flight (sw/refsys/linktest.py). The test equipment
+    resets the link of its SpaceFibre port by itself, its link must not have been ready while held in reset; the RMAP
+    target answers again, the SpaceFibre port reports the far-end link reset (DL-LR-03) and the initialised link with
+    all lanes. Restart check right after the link is back: FAR_END_LINK_RESET, ML_ALIGN_TIMEOUTS and DL_RETRIES at most
+    1 each, the registers of the lanes, ML_MISALIGNED and the causes of a retry any value, every other error register
+    0; recorded and cleared. A round of images (traffic_round) comes back as authenticated chunks and equals the model,
+    the counters match. Traffic check: every error register still 0 against the restart check; recorded and
+    cleared."""
+    linktest.far_end_link_reset(regs, ctx, traffic_round)
+
+
+def tc13_lane_removal(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-13: lane removal and rejoin from the near end (ML-LM-12, sw/refsys/linktest.py), between rounds of
+    images (traffic_round): with the link idle the last lane gets LANE_CTRL.TX_EN = RX_EN = 0; the other lanes carry
+    the link and a round of images; the lane rejoins and another round follows. ML_MISALIGNED, DL_RETRIES with
+    DL_ERRORS.SEQUENCE and DL_SEQ_COUNT and the registers of the lane may hold any value and are recorded; every other
+    error register is still 0. A run that stops here may leave the lane out: program the device again."""
+    linktest.lane_removal(regs, ctx, traffic_round)
+
+
+def tc14_memory_errors(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-14: memory errors injected through ECC_INJECT of the SpaceFibre port, the RMAP target, the Space
+    Packet node and the AES-GCM core of the first channel with the runtime configuration, during traffic
+    (sw/refsys/ecctest.py): first a single error into every buffer of the data path of the AES-GCM core, one after the
+    other, each followed by one image of at most OCR_PROBE_IMAGE samples on that channel (probe_image, one chunk),
+    the values of the generics committed after them; then single errors into every buffer that the traffic writes in
+    the other blocks, a round of images that equals the model, and the counters of the monitor channels; then double
+    errors with an outcome that the test sees: the transmit and the receive row crossing of the SpaceFibre port, each
+    followed by a round of images (the frame is sent again, the link stays up), a verified write of the RMAP target
+    that ends with the status 1 and a sacrificial Space Packet that the node discards with the code 0x1B. Before each
+    clear every other error register is still 0 (systest.caused)."""
+    runtime, _ = ocptest.split_channels(ctx.system)
+    check(bool(runtime), "no compressor has the runtime configuration (RuntimeConfig_g)")
+    ch = runtime[0]
+    clear_status(regs, ctx)
+    ecctest.ocr_singles(regs, ctx, ch.core, lambda r, c: probe_image(r, c, ch))
+    ocptest.commit(regs, ctx, ch, ocp.build_values(ch.cfg, ocp.runtime_params(ch.generics)))
+    check_status(regs, ctx)
+    ecctest.inject_singles(regs, ctx, ch.port)
+    traffic_round(regs, ctx)
+    ecctest.check_singles(regs, ctx, ocr=ch.core)
+    for channel in ecctest.OFB_DOUBLES:
+        ecctest.inject_ofb_double(regs, ctx, channel)
+        traffic_round(regs, ctx)
+    systest.check_link_state(regs, ctx)
+    ecctest.rmap_double(regs, ctx)
+    ecctest.spp_double(regs, ctx)
+    ecctest.check_doubles(regs, ctx)
+
+
+def probe_image(regs: Registers, ctx: Context, ch: Channel) -> None:
+    """One scene image of at most OCR_PROBE_IMAGE samples (NX, NY, NZ) on the channel ch with the runtime
+    configuration, committed before it: its compressed image takes one chunk, one message of the AES-GCM core of the
+    channel; it comes back authenticated and equals the model."""
+    values = ocp.build_values(ch.cfg, ocp.runtime_params(ch.generics))
+    nx, ny, nz = (min(a, b) for a, b in zip(OCR_PROBE_IMAGE, (values.nx, values.ny, values.nz)))
+    ocptest.commit(regs, ctx, ch, ocp.resized(values, nx, ny, nz))
+    cfg = ctx.models[ch.port].next_cfg
+    samples = ocp.input_order(cfg, ocp.test_image(cfg, "scene", f"{ctx.seed} {ch.port} {ctx.images}"))
+    ctx.images += 1
+    send_images(regs, ctx, {ch.port: image_sdus(ctx, ch, samples)})
+
+
+def tc15_rmap_errors(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-15: the RMAP target against commands that it refuses, discards or treats specially: the reply, TGT_LAST
+    and the counters of every case, window 0 restricted and restored through window 3 (sw/refsys/rmaptest.py). The
+    decoder of spfi_compress_encrypt has 13 ports and decodes 20 address bits: a write at 0xD0000, after the last
+    register window, ends with the status 1 of an AXI error (systest.System.unmapped_address)."""
+    rmaptest.tc15_rmap_errors(regs, ctx, ctx.system.unmapped_address())
+
+
+def tc16_space_packet_errors(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-16: Space Packets that the Space Packet node discards before and after its APID table, each counted in
+    ERR_RX1 to ERR_RX6 and shown in LAST_ERROR (sw/refsys/spptest.py), none received (RX_PACKETS) and none given to a
+    compressor. Then one round of images (traffic_round) through the normal paths that the other test cases do not
+    take (spptest.sequence_round): on the first channel of the round the Packet Sequence Count of its input APID wraps
+    from 16383 to 0 without the Data Loss Indicator (RX_TABLE_ENTRY preset with LAST 16382) and the count of its output
+    APID from 16383 to 0 (TX_TABLE_ENTRY preset), on the last channel the input APID has no continuity check and the
+    sender skips a count without the Data Loss Indicator, and the send ports take turns (CONFIG.ROUND_ROBIN). Every
+    image comes back as authenticated chunks and equals the model; the tables and CONFIG are restored, the counters of
+    the discards checked and cleared."""
+    s = ctx.system
+    clear_status(regs, ctx)
+    expected = spptest.discards(regs, ctx)
+    check_status(regs, ctx)
+    runtime, _ = ocptest.split_channels(s)
+    channels = runtime if ctx.profile.small else s.channels
+    spptest.sequence_round(regs, ctx, channels[0], channels[-1], traffic_round, continuity=True)
+    systest.caused(regs, ctx, "TC-RS-HW-16", expected=expected | {
+        f"{s.node}.EVENTS": SPP.field("EVENTS", "RX_DISCARD", 1)})
+
+
+def tc17_end_of_run(regs: Registers, ctx: Context) -> None:
+    """TC-RS-HW-17: end of the run: every error and memory error register of the SpaceFibre port, the RMAP target,
+    the Space Packet node, the ECC monitor, the AES-GCM cores and the compressors still reads 0 since the baseline of
+    TC-RS-HW-01 (the test cases that provoke errors clear what they caused), the leaky RXERR_COUNT of every lane at
+    most its baseline; the values, the lanes and the rate of TC-RS-HW-09 are recorded."""
+    if ctx.rate:
+        systest.record(ctx, f"TC-RS-HW-09: {ctx.rate}")
+    systest.end_of_run(regs, ctx)
 
 
 def taken_samples(cfg: dict, sdus: list[Sdu]) -> int:
@@ -850,15 +1006,39 @@ def tc18_repeated_run(regs: Registers, ctx: Context) -> None:
 
 
 TESTS = [tc01_link, tc02_identification, tc03_rmap, tc04_multi_word, tc05_configure, tc06_compression,
-         tc07_counters, tc08_lost_data, tc09_rate, tc10_runtime_config, tc19_pipeline_reset, tc20_reset_mid_image,
-         tc21_misconfigured_reset, tc22_reset_during_traffic, tc23_fresh_after_reset, tc18_repeated_run]
+         tc07_counters, tc08_lost_data, tc09_rate, tc10_runtime_config, tc11_port_registers,
+         tc12_far_end_link_reset, tc14_memory_errors, tc15_rmap_errors, tc16_space_packet_errors,
+         tc19_pipeline_reset, tc20_reset_mid_image, tc21_misconfigured_reset, tc22_reset_during_traffic,
+         tc23_fresh_after_reset, tc13_lane_removal, tc17_end_of_run, tc18_repeated_run]
 
-# Requirements of the cores that the test cases confirm, as far as the procedure names them: it has no coverage
-# section. spfi_compress, whose path of the images up to the chunks is the same, has the full table.
-REQUIREMENTS = {"TC-RS-HW-05": ("SPP:RE-DM-03",)}
-REQUIREMENTS_NOTE = ("The procedure of spfi_compress_encrypt has no coverage section: the table holds the requirements "
-                     "that it names, a shorter table than that of spfi_compress, which covers the same cores up to the "
-                     "encryption.")
+# Requirements of the cores that the test cases confirm on the board, as section 10 of the hardware test procedure
+# lists them: <core>:<group>-<ids>, the IDs written as the procedure writes them, from the documents of every core at
+# its pinned version (sw/tests checks both). TC-RS-HW-05 names the continuity check; the other test cases before
+# TC-RS-HW-11 and the pipeline reset carry none: the procedure has no coverage table for them (spfi_compress, whose path
+# of the images up to the chunks is the same, has the full table).
+_OFB_MG = ("OFB:MG-IF", "OFB:MG-CF-01..03", "OFB:MG-PA-01..03", "OFB:MG-ST-01/02/04..07", "OFB:MG-VN-01",
+           "OFB:MG-ED-01..03")
+_ORMAP_MG = ("ORMAP:MG-IF-01/02", "ORMAP:MG-RF-01/03..05/07")
+_SPP_MG = ("SPP:MG-TB-01/02", "SPP:MG-CN-01/02", "SPP:MG-CF-01..03", "SPP:MG-EV-01", "SPP:MG-FT-01/02")
+REQUIREMENTS = {
+    "TC-RS-HW-05": ("SPP:RE-DM-03",),
+    "TC-RS-HW-11": _OFB_MG,
+    "TC-RS-HW-12": ("OFB:LN-INIT-03", "OFB:DL-LR-01..05", "OFB:DL-VO-02", "OFB:DL-VI-04", "OFB:DL-ER-06",
+                    "OFB:DL-FA-05", "OFB:PA-RS-04") + _OFB_MG,
+    "TC-RS-HW-13": ("OFB:LN-INIT-03", "OFB:ML-LM-11..14", "OFB:ML-AL-07..09", "OFB:PA-RS-04", "OFB:CORE-SY-02"),
+    "TC-RS-HW-14": ("OFB:DL-RE-03", "OFB:DL-ER-03", "OFB:DL-SQ-02", "OFB:CORE-ED-01/02", "ORMAP:TG-EX-06",
+                    "ORMAP:MG-ED-01/02", "SPP:RE-FT-01", "SPP:SE-AS-05", "OCR:CO-FT-01", "OCR:GC-FT-01",
+                    "OCR:MG-ECC-01", "OCR:MG-INJ-01", "OCR:MG-EV-01") + _OFB_MG + _SPP_MG,
+    "TC-RS-HW-15": ("ORMAP:TG-RX-02/03/06", "ORMAP:TG-TX-02", "ORMAP:TG-AU-01..08", "ORMAP:TG-EX-02/03/05/07/08",
+                    "ORMAP:TG-EX-06", "ORMAP:CO-DM-04") + _ORMAP_MG,
+    "TC-RS-HW-16": ("SPP:RE-RC-02", "SPP:RE-DM-01", "SPP:RE-DM-02", "SPP:EN-RX-03", "SPP:SE-MX-01",
+                    "SPP:CO-SY-01/02/04/08", "SPP:TB-FN-01") + _SPP_MG,
+    "TC-RS-HW-17": _OFB_MG,
+}
+REQUIREMENTS_NOTE = ("Section 10 of the procedure of spfi_compress_encrypt lists the requirements of the cores that "
+                     "TC-RS-HW-11 to 17 exercise, and TC-RS-HW-05 names the continuity check; the other test cases carry "
+                     "no requirement IDs (spfi_compress, which covers the same cores up to the encryption, has the full "
+                     "table).")
 
 # Test cases that a test case builds on; they run before it when it is selected on its own
 # The test case that configures the system: after it passed, the recovery after a failure (systest.recover) ends
@@ -876,11 +1056,16 @@ def reconfigure(regs: Registers, ctx: Context) -> None:
                                      for ch in ctx.system.channels})
 
 
-REQUIRES = {tc06_compression: [tc05_configure], tc07_counters: [tc05_configure, tc06_compression],
-            tc08_lost_data: [tc05_configure], tc09_rate: [tc05_configure], tc10_runtime_config: [tc05_configure],
+REQUIRES = {tc03_rmap: [tc01_link], tc06_compression: [tc05_configure],
+            tc07_counters: [tc05_configure, tc06_compression], tc08_lost_data: [tc05_configure],
+            tc09_rate: [tc05_configure], tc10_runtime_config: [tc05_configure],
+            tc12_far_end_link_reset: [tc01_link, tc05_configure], tc13_lane_removal: [tc01_link, tc05_configure],
+            tc14_memory_errors: [tc01_link, tc05_configure], tc15_rmap_errors: [tc01_link],
+            tc16_space_packet_errors: [tc01_link, tc05_configure],
             tc19_pipeline_reset: [tc01_link, tc05_configure], tc20_reset_mid_image: [tc01_link, tc05_configure],
             tc21_misconfigured_reset: [tc01_link, tc05_configure], tc22_reset_during_traffic: [tc01_link, tc05_configure],
-            tc23_fresh_after_reset: [tc01_link, tc05_configure], tc18_repeated_run: [tc01_link, tc05_configure]}
+            tc23_fresh_after_reset: [tc01_link, tc05_configure], tc17_end_of_run: [tc01_link],
+            tc18_repeated_run: [tc01_link, tc05_configure]}
 
 
 def select_tests(names: list[str] | None = None) -> list:
