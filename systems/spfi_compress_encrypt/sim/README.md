@@ -148,10 +148,14 @@ simulation; these ran again with it:
 
 | Simulation | Test cases, in their order | Result | Simulated time | Wall-clock time |
 | --- | --- | --- | --- | --- |
+| TC-RS-HW-01 to 06 and 10 | TC-RS-HW-01 to 06, 10 | 7 of 7 pass | 3134.6 us | 5.5 h |
 | TC-RS-HW-11 to 17 | TC-RS-HW-01, 05, 11, 12, 14, 15, 16, 13, 17 | 9 of 9 pass | 5271.2 us | 4.8 h |
 | Repeated run | TC-RS-HW-01 to 05, 10, 18 | 7 of 7 pass | 3229.9 us | 2.7 h |
+| TC-RS-HW-19 | TC-RS-HW-01, 05, 19 | 3 of 3 pass | 5125.4 us | 9.7 h |
 | TC-RS-HW-20 | TC-RS-HW-01, 05, 20 | 3 of 3 pass | 1567.4 us | 81.5 min |
+| TC-RS-HW-21 | TC-RS-HW-01, 05, 21 | 3 of 3 pass | 2424.1 us | 3.5 h |
 | TC-RS-HW-22 | TC-RS-HW-01, 05, 22 | 3 of 3 pass | 1691.3 us | 76.7 min |
+| TC-RS-HW-23 | TC-RS-HW-01, 05, 23 | 3 of 3 pass | 2817.8 us | 5.0 h |
 
 | Step | Simulated time | Wall-clock time | Result |
 | --- | --- | --- | --- |
