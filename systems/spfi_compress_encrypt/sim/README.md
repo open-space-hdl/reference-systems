@@ -138,6 +138,49 @@ In TC-RS-HW-08 every image that ended with an error equals the compressed image 
 24 and 26, in case (b) those of the image and the first 144 samples of the next one. The other images equal the
 model, and the counters of every channel and `RX_LOSS` of `spp0` match the case of the channel.
 
+### GHDL with the link and error test cases
+
+The test cases TC-RS-HW-11 to 17 and the baseline of the error registers in TC-RS-HW-01 ran in GHDL on 2026-12-01 with
+the versions of the cores that the system file of v0.3.1 pins (OpenFibre v0.1.5, OpenRMAP v0.1.2, OpenSPP v0.2.1,
+OpenCrypto v0.1.1, OpenCompact v0.3.2, Open Logic FT 4.8.0-ft.2), GHDL 6.0, profile `sim`, seed 1, system clock
+150 MHz (`--sysclk-mhz 150`). The baseline adds RMAP requests to TC-RS-HW-01 and changes the stimuli of every
+simulation; these ran again with it:
+
+| Simulation | Test cases, in their order | Result | Simulated time | Wall-clock time |
+| --- | --- | --- | --- | --- |
+| TC-RS-HW-11 to 17 | TC-RS-HW-01, 05, 11, 12, 14, 15, 16, 13, 17 | 9 of 9 pass | 5271.2 us | 4.8 h |
+| Repeated run | TC-RS-HW-01 to 05, 10, 18 | 7 of 7 pass | 3229.9 us | 2.7 h |
+| TC-RS-HW-20 | TC-RS-HW-01, 05, 20 | 3 of 3 pass | 1567.4 us | 81.5 min |
+| TC-RS-HW-22 | TC-RS-HW-01, 05, 22 | 3 of 3 pass | 1691.3 us | 76.7 min |
+
+| Step | Simulated time | Wall-clock time | Result |
+| --- | --- | --- | --- |
+| TC-RS-HW-01 Link (with the baseline of the error registers) | 364.0 us | 17.0 min | Pass |
+| TC-RS-HW-03 RMAP (with the check of the error registers, repeated run) | 208.6 us | 9.6 min | Pass |
+| TC-RS-HW-05 Configuration | 149.6 us | 7.4 min | Pass |
+| TC-RS-HW-11 SpaceFibre port | 84.5 us | 4.3 min | Pass |
+| TC-RS-HW-12 Far-end link reset | 803.7 us | 44.4 min | Pass |
+| TC-RS-HW-14 Memory errors | 1737.0 us | 101.6 min | Pass |
+| TC-RS-HW-15 RMAP errors | 333.7 us | 16.8 min | Pass |
+| TC-RS-HW-16 Space Packet errors | 743.1 us | 41.7 min | Pass |
+| TC-RS-HW-13 Lane removal | 828.1 us | 45.5 min | Pass |
+| TC-RS-HW-17 End of run | 135.6 us | 5.8 min | Pass |
+
+- TC-RS-HW-12 takes the link down at the far end of the bench. The restart check records `DL_ERRORS` 0x00000020
+  (`FAR_END_LINK_RESET` alone), `ML_ALIGN_TIMEOUTS` 0 and `DL_RETRIES` 0 against their bound of 1, `ML_MISALIGNED` 1,
+  and on every lane `LANE_EVENTS` 0x58 and 3 receiver resets without an initialisation timeout; every other error
+  register reads 0. After the images of `ocp0` and `ocp3`, which come back authenticated and equal the model, the
+  traffic check finds every error register at 0.
+- In TC-RS-HW-14 each of the eleven buffers of the data path of `ocr0` counts exactly one corrected error, one image of
+  8 x 8 x 8 samples on `ocp0` after each injection, and `EVENTS.ECC_SEC` is set. The other single errors count as in
+  spfi_compress: 2 on channels 0, 1 and 3 of `ofb0`, 1 on the read channel of the send table and on the scrubber
+  channel of the receive table of `spp0`. The double errors of the row crossings of `ofb0` cost one retry in all; the
+  verified write after the double error of `rmap0` ends with the status 1, and `spp0` discards the sacrificial Space
+  Packet with the code 0x1B.
+- After the rejoin of lane 3 in TC-RS-HW-13 `ML_MISALIGNED` 2 and one receiver reset of lane 3 are recorded, without
+  a retry.
+- TC-RS-HW-17 finds every error register at 0 since the baseline; every lane counts 0 receiver resets.
+
 ### xsim
 
 xsim of Vivado 2025.2 with the transceiver model at both ends, profile `sim`, seed 1, reference clock 100 MHz and
