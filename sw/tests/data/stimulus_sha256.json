@@ -136,13 +136,13 @@
  "sce_11_17": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-11 TC-RS-HW-12 TC-RS-HW-13 TC-RS-HW-14 TC-RS-HW-15 TC-RS-HW-16 TC-RS-HW-17",
-  "stimulus": "5c597916db39fabfc05efdc16772cdad435d0a12ffb53d6bd666c5ffa7ac16c2",
-  "vectors": "4c2e11451f2cbdf826b08566e437701dc7d9c5dc80655bc2eba23d1ac2d96197"
+  "stimulus": "4ff8c0000855d4c38f70823c137679e002f8eb0c881a072ecabdf5dd98853d5a",
+  "vectors": "4aa2390cf17084b500e6126184a15d88be5f27c1c5ccf43b57ca5595981a1361"
  },
  "se_08_17": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-08 TC-RS-HW-09 TC-RS-HW-11 TC-RS-HW-12 TC-RS-HW-13 TC-RS-HW-14 TC-RS-HW-15 TC-RS-HW-16 TC-RS-HW-17",
-  "stimulus": "c34a99c027a3edeedb91f475373d2b87759593bd76199011674885e0140f8061",
-  "vectors": "01b7c79306f1301b408f3d51e35c3a5ca2304c0eb9ef62bdddceb739f7973ffc"
+  "stimulus": "2e5a965701558fa2656a0c3c13b5a697d3d4468d0606e7187924141a678e7dc4",
+  "vectors": "cdff8ccda391a13c02a72b09f0eb8e66a01d34d7aa3fc13e266f5bb52af6e321"
  }
 }
