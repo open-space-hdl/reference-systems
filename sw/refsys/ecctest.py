@@ -25,8 +25,11 @@ counter of the monitor channel of every buffer counts them:
 - AES-GCM core, in a system that encrypts (OpenCrypto register map ECC_INJECT, ECC_SELECT and ECC_COUNT; architecture
   of ocr_gcm): targets 0 to 9, the FIFOs of the data path (data, keystream, J0, hash, output, hash subkey,
   descriptor, summary, result and status), which every message writes, and target 10, the release buffer of a core
-  with ReleaseBuffer_g. Channel n of ECC_COUNT counts the errors of target n; the first message after the injection
-  reads every word with an error once, so every channel counts exactly 1, and EVENTS.ECC_SEC is set.
+  with ReleaseBuffer_g. The core keeps one injection of its data path at a time: ocr_gcm passes the valid of every
+  injection to all of its buffers, and each buffer takes the pattern of the last one (Open Logic FT, olo_ft_ecc_encode),
+  zero for another target, so a write of ECC_INJECT replaces an injection that is still pending. The targets therefore
+  take their error one after the other, each followed by one message through the core (ocr_singles), which reads the
+  word with the error once: channel n of ECC_COUNT counts exactly 1 for target n, and EVENTS.ECC_SEC is set.
 
 Double errors (doubles), each with an outcome that the test sees:
 
@@ -95,12 +98,15 @@ def ocr_targets(ctx, core: str) -> list[int]:
     return list(range(OCR_BUFFERS)) + ([OCR_RELEASE] if release else [])
 
 
-def inject_ocr_singles(regs: Registers, ctx, core: str) -> None:
-    """Injects a single error into every target of the AES-GCM core core (ocr_targets)."""
+def ocr_singles(regs: Registers, ctx, core: str, message) -> None:
+    """A single error into every target of the AES-GCM core core (ocr_targets), one after the other: each injection is
+    followed by message(regs, ctx), the traffic of one message through the core, which writes every buffer of its data
+    path and takes the error before the next injection (module documentation)."""
     base = ctx.system.base(core)
     for target in ocr_targets(ctx, core):
         regs.write(base + OCR.ECC_INJECT,
                    OCR.field("ECC_INJECT", "TARGET", target) | OCR.field("ECC_INJECT", "SINGLE", 1))
+        message(regs, ctx)
 
 
 def check_ocr_singles(regs: Registers, ctx, core: str) -> None:
@@ -121,7 +127,7 @@ def check_ocr_singles(regs: Registers, ctx, core: str) -> None:
 
 def check_singles(regs: Registers, ctx, ocr: str | None = None) -> None:
     """After the traffic: every injected single counted (module documentation), nothing else; recorded and cleared.
-    ocr: the AES-GCM core with single errors in its data path (inject_ocr_singles), checked first."""
+    ocr: the AES-GCM core with single errors in its data path (ocr_singles), checked first."""
     s = ctx.system
     vcs = s.num_vcs
     if ocr:

@@ -70,6 +70,9 @@ DATA_LOSS = 1 << 12
 
 # Assumed lowest rate of the test equipment, for the time-outs of the exchanges of images (bytes per second)
 EQUIPMENT_RATE = 20e6
+# TC-RS-HW-14: the largest dimensions (NX, NY, NZ) of the image that takes the single error of one buffer of an AES-GCM
+# core; its compressed image fits into one chunk
+OCR_PROBE_IMAGE = (8, 8, 8)
 
 
 @dataclass(frozen=True)
@@ -757,17 +760,23 @@ def tc13_lane_removal(regs: Registers, ctx: Context) -> None:
 
 def tc14_memory_errors(regs: Registers, ctx: Context) -> None:
     """TC-RS-HW-14: memory errors injected through ECC_INJECT of the SpaceFibre port, the RMAP target, the Space
-    Packet node and the AES-GCM core of the first channel of the round of images during rounds of images
-    (sw/refsys/ecctest.py): single errors into every buffer that the traffic writes, in the AES-GCM core into the
-    buffers of its data path, then a round of images that equals the model, and the counters of the monitor
-    channels; then double errors with an outcome that the test sees: the transmit and the receive row crossing of the
-    SpaceFibre port, each followed by a round of images (the frame is sent again, the link stays up), a verified write
-    of the RMAP target that ends with the status 1 and a sacrificial Space Packet that the node discards with the code
-    0x1B. Before each clear every other error register is still 0 (systest.caused)."""
+    Packet node and the AES-GCM core of the first channel with the runtime configuration, during traffic
+    (sw/refsys/ecctest.py): first a single error into every buffer of the data path of the AES-GCM core, one after the
+    other, each followed by one image of at most OCR_PROBE_IMAGE samples on that channel (probe_image, one chunk),
+    the values of the generics committed after them; then single errors into every buffer that the traffic writes in
+    the other blocks, a round of images that equals the model, and the counters of the monitor channels; then double
+    errors with an outcome that the test sees: the transmit and the receive row crossing of the SpaceFibre port, each
+    followed by a round of images (the frame is sent again, the link stays up), a verified write of the RMAP target
+    that ends with the status 1 and a sacrificial Space Packet that the node discards with the code 0x1B. Before each
+    clear every other error register is still 0 (systest.caused)."""
     runtime, _ = ocptest.split_channels(ctx.system)
-    ch = (runtime if ctx.profile.small else ctx.system.channels)[0]
+    check(bool(runtime), "no compressor has the runtime configuration (RuntimeConfig_g)")
+    ch = runtime[0]
+    clear_status(regs, ctx)
+    ecctest.ocr_singles(regs, ctx, ch.core, lambda r, c: probe_image(r, c, ch))
+    ocptest.commit(regs, ctx, ch, ocp.build_values(ch.cfg, ocp.runtime_params(ch.generics)))
+    check_status(regs, ctx)
     ecctest.inject_singles(regs, ctx, ch.port)
-    ecctest.inject_ocr_singles(regs, ctx, ch.core)
     traffic_round(regs, ctx)
     ecctest.check_singles(regs, ctx, ocr=ch.core)
     for channel in ecctest.OFB_DOUBLES:
@@ -777,6 +786,19 @@ def tc14_memory_errors(regs: Registers, ctx: Context) -> None:
     ecctest.rmap_double(regs, ctx)
     ecctest.spp_double(regs, ctx)
     ecctest.check_doubles(regs, ctx)
+
+
+def probe_image(regs: Registers, ctx: Context, ch: Channel) -> None:
+    """One scene image of at most OCR_PROBE_IMAGE samples (NX, NY, NZ) on the channel ch with the runtime
+    configuration, committed before it: its compressed image takes one chunk, one message of the AES-GCM core of the
+    channel; it comes back authenticated and equals the model."""
+    values = ocp.build_values(ch.cfg, ocp.runtime_params(ch.generics))
+    nx, ny, nz = (min(a, b) for a, b in zip(OCR_PROBE_IMAGE, (values.nx, values.ny, values.nz)))
+    ocptest.commit(regs, ctx, ch, ocp.resized(values, nx, ny, nz))
+    cfg = ctx.models[ch.port].next_cfg
+    samples = ocp.input_order(cfg, ocp.test_image(cfg, "scene", f"{ctx.seed} {ch.port} {ctx.images}"))
+    ctx.images += 1
+    send_images(regs, ctx, {ch.port: image_sdus(ctx, ch, samples)})
 
 
 def tc15_rmap_errors(regs: Registers, ctx: Context) -> None:

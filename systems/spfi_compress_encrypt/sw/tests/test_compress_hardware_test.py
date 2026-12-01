@@ -59,8 +59,9 @@ def test_procedure_passes_against_the_model():
     # 14 (3) and 16 (1)
     per_channel = len(LAB.kinds) + 5 + LAB.stream + 6 + 7
     # TC-RS-HW-10: the plan of the two channels with the runtime configuration, one image of each other channel;
-    # TC-RS-HW-21: one image of each channel with the runtime configuration (TC-RS-HW-23 runs with a context of its own)
-    runtime = sum(len(ocptest.image_plan(ctx, ch)) for ch in ocptest.split_channels(SYSTEM)[0]) + 2 + 2
+    # TC-RS-HW-21: one image of each channel with the runtime configuration (TC-RS-HW-23 runs with a context of its
+    # own); TC-RS-HW-14: one image per buffer of the data path of the AES-GCM core of channel 0 (11 with the release buffer)
+    runtime = sum(len(ocptest.image_plan(ctx, ch)) for ch in ocptest.split_channels(SYSTEM)[0]) + 2 + 2 + 11
     assert ctx.images == 4 * per_channel + runtime and not m.pending
     assert ctx.rate.endswith("from the first submission to the last packet received: the far end is the system model, "
                              "whose time is no rate of the system")

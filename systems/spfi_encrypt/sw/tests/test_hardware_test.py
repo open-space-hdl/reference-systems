@@ -432,13 +432,16 @@ class Faulty(SystemModel):
         if self.mutation == "ocr_channel" and address == CORE0 + OCR.ECC_INJECT and OCR.get("ECC_INJECT", "TARGET",
                                                                                            value) == 4:
             return                                       # the output FIFO of ocr0 does not count
-        if self.mutation == "ocr_twice" and address == CORE0 + OCR.ECC_INJECT:
-            super()._write(address, value)               # every single error counted twice
-        if self.mutation == "no_ocr_event" and address == CORE0 + OCR.ECC_INJECT:
-            super()._write(address, value)
-            self.regs[CORE0 + OCR.EVENTS] = 0            # a corrected error without its event flag
-            return
         super()._write(address, value)
+
+    def send(self, channel, data):
+        target = self.ocr_pending.get(CORE0)
+        out = super().send(channel, data)
+        if self.mutation == "ocr_twice" and target is not None and CORE0 not in self.ocr_pending:
+            self.ecc[(CORE0 + OCR.ECC_COUNT, target)] += 1   # every single error counted twice
+        if self.mutation == "no_ocr_event":
+            self.regs[CORE0 + OCR.EVENTS] = 0                # a corrected error without its event flag
+        return out
 
     def far_end_link_reset(self):
         if self.mutation == "far_end":                   # the port of the system does not see the reset
@@ -556,15 +559,32 @@ def test_the_error_registers_of_spfi_encrypt():
 
 
 def test_the_model_counts_and_clears_the_single_errors_of_an_aes_gcm_core():
+    """A single error waits for the next chunk of the core, which counts it on the channel of its target; a second
+    injection replaces a pending one (OpenCrypto passes the valid of an injection to every buffer of its data path)."""
     m = SystemModel(ht.Setup())
-    m._write(CORE0 + OCR.ECC_INJECT, OCR.field("ECC_INJECT", "TARGET", 3) | OCR.field("ECC_INJECT", "SINGLE", 1))
-    m._write(CORE0 + OCR.ECC_SELECT, 3)
-    assert m._read(CORE0 + OCR.ECC_COUNT) == 1 and m._read(CORE0 + OCR.EVENTS) == OCR.field("EVENTS", "ECC_SEC", 1)
+    m.slots[(CORE0, 0)] = [bytes(32), 1, 0]
+    ch = SYSTEM.channels[0]
+
+    def inject(target):
+        m._write(CORE0 + OCR.ECC_INJECT,
+                 OCR.field("ECC_INJECT", "TARGET", target) | OCR.field("ECC_INJECT", "SINGLE", 1))
+
+    def count(target):
+        m._write(CORE0 + OCR.ECC_SELECT, target)
+        return m._read(CORE0 + OCR.ECC_COUNT)
+
+    inject(3)
+    assert count(3) == 0 and not m._read(CORE0 + OCR.EVENTS)
+    m.send(ch, bytes(16))
+    assert count(3) == 1 and m._read(CORE0 + OCR.EVENTS) == OCR.field("EVENTS", "ECC_SEC", 1)
     m._write(CORE0 + OCR.ECC_COUNT, 0)
-    assert m._read(CORE0 + OCR.ECC_COUNT) == 0
-    m._write(CORE0 + OCR.ECC_INJECT, OCR.field("ECC_INJECT", "TARGET", 3) | OCR.field("ECC_INJECT", "SINGLE", 1))
+    assert count(3) == 0
+    inject(3)
+    inject(4)
+    m.send(ch, bytes(16))
+    assert (count(3), count(4)) == (0, 1)
     m._write(CORE0 + OCR.ECC_STATUS, 0)
-    assert m._read(CORE0 + OCR.ECC_COUNT) == 0
+    assert count(4) == 0
 
 
 def test_tc10_does_not_apply():

@@ -29,8 +29,10 @@ simulation:
   key staging registers, IV_FIXED and IV_COUNT, the query of a slot through SLOT_QUERY and SLOT_STATUS to
   SLOT_COUNT_HI (user guide, programming sequence; register map), the dense output IV, position, ciphertext, tag
   (user guide 4.6), one invocation per chunk, counter ENCRYPTIONS; a single error injected through ECC_INJECT into
-  target 0 to 10 is counted by the channel of the target (ECC_SELECT, ECC_COUNT) and sets EVENTS.ECC_SEC; a write of
-  ECC_COUNT clears the selected channel, a write of ECC_STATUS every channel and flag (register map).
+  target 0 to 10 waits for the next chunk of the core, which counts it on the channel of the target (ECC_SELECT,
+  ECC_COUNT) and sets EVENTS.ECC_SEC; the core keeps one injection at a time, the next write of ECC_INJECT replaces
+  it (ocr_gcm passes the valid of an injection to all of its buffers); a write of ECC_COUNT clears the selected
+  channel, a write of ECC_STATUS every channel and flag (register map).
 - ECC monitor: INFO with the channel count and the counter width (Open Logic FT, olo_ft_ecc_monitor_axi).
 - Pipeline reset controller (Open Logic FT, olo_ft_reset_ctrl_axi): ID, CTRL and STATUS in a register block that
   repeats every 2**AxiAddrWidth_g bytes of its window; a write of the key with all four byte enables to CTRL is a
@@ -133,8 +135,10 @@ class SystemModel(Transport):
         self.w1c = {r.address: r.clear for r in items if isinstance(r, errorstate.Register) and r.clear}
         self.rc = {r.address for r in items if isinstance(r, errorstate.Register) and r.clear == 0}
         self.selected = {r.address: r.select[0] for r in items if isinstance(r, errorstate.Register) and r.select}
-        # the counters of the channels of every AES-GCM core, through its ECC_SELECT
+        # the counters of the channels of every AES-GCM core, through its ECC_SELECT, and the injection that waits for
+        # the next chunk of a core (address of the core: target)
         self.selected |= {s.base(c.core) + OCR.ECC_COUNT: s.base(c.core) + OCR.ECC_SELECT for c in s.cores()}
+        self.ocr_pending = {}
         self.ecc = {}                                     # (address of ECC_COUNT, channel): counter word
         self.clears = {c.address: c for c in items if isinstance(c, errorstate.Clear)}
         rmap0 = s.base(s.rmap)
@@ -188,18 +192,17 @@ class SystemModel(Transport):
 
     def _ocr_ecc(self, address: int, value: int) -> bool:
         """ECC_INJECT, ECC_COUNT and ECC_STATUS of an AES-GCM core: a single error into a buffer of the data path
-        (targets 0 to 10) is counted at once on the channel of its target, as the traffic of the test case writes the
-        buffer, and sets EVENTS.ECC_SEC (refsys.ecctest); a write of ECC_COUNT clears the selected channel, a write of
-        ECC_STATUS every channel and flag. Returns whether the address is one of them."""
+        (targets 0 to 10) replaces the injection that waits for the next chunk of the core (send); a write of ECC_COUNT
+        clears the selected channel, a write of ECC_STATUS every channel and flag. Returns whether the address is one
+        of them."""
         for ch in self.system.cores():
             core = self.system.base(ch.core)
             if address == core + OCR.ECC_INJECT:
                 target = OCR.get("ECC_INJECT", "TARGET", value)
                 if OCR.get("ECC_INJECT", "SINGLE", value) and target <= 10:
-                    key = (core + OCR.ECC_COUNT, target)
-                    self.ecc[key] = self.ecc.get(key, 0) + 1
-                    self.regs[core + OCR.EVENTS] = self.regs.get(core + OCR.EVENTS, 0) | OCR.field("EVENTS", "ECC_SEC",
-                                                                                                    1)
+                    self.ocr_pending[core] = target
+                else:
+                    self.ocr_pending.pop(core, None)
                 return True
             if address == core + OCR.ECC_COUNT:
                 self.ecc[(address, self.regs.get(core + OCR.ECC_SELECT, 0))] = 0
@@ -318,6 +321,7 @@ class SystemModel(Transport):
             self.drop_next = False
         cores = {s.base(c.core) for c in s.cores() if c.core in s.pipeline}
         self.slots = {key: slot for key, slot in self.slots.items() if key[0] not in cores}
+        self.ocr_pending = {core: target for core, target in self.ocr_pending.items() if core not in cores}
 
     def _decoded(self, address: int) -> int | None:
         """The address in the register window that the decoder selects, None at a port index without a port: the
@@ -492,7 +496,12 @@ class SystemModel(Transport):
             counter += 1
             slot[2] = counter
             out.append(bytes(chunk))
-            self._count(self.system.base(channel.core) + OCR.ENCRYPTIONS)
+            core = self.system.base(channel.core)
+            self._count(core + OCR.ENCRYPTIONS)
+            if core in self.ocr_pending:                   # the chunk reads the word with the error: corrected
+                key = (core + OCR.ECC_COUNT, self.ocr_pending.pop(core))
+                self.ecc[key] = self.ecc.get(key, 0) + 1
+                self.regs[core + OCR.EVENTS] = self.regs.get(core + OCR.EVENTS, 0) | OCR.field("EVENTS", "ECC_SEC", 1)
         return out
 
     def receive(self, channel, timeout):
