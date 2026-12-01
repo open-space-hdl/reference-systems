@@ -243,6 +243,10 @@ the same simulated time.
   recorded, without a retry; lane 3 counts 1 receiver reset.
 - TC-RS-HW-17 finds every error register at 0 since the baseline; every lane counts 0 receiver resets.
 
+The results hold for v0.4.0, which pins OpenFibre, OpenRMAP and OpenSPP v1.0.0: these releases have the
+sources, testbenches, register headers and models of the versions above, the generated top level differs only in
+comment lines, and the stimulus guard finds the requests of every simulation unchanged.
+
 ## Limits
 
 - The far end is an OpenFibre port like `ofb0`. A reading of the SpaceFibre standard that both ends share, right or
