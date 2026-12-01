@@ -185,6 +185,10 @@ simulation; these ran again with it:
   a retry.
 - TC-RS-HW-17 finds every error register at 0 since the baseline; every lane counts 0 receiver resets.
 
+The results hold for v0.4.0, which pins OpenFibre, OpenRMAP, OpenSPP and OpenCompact v1.0.0: these releases have the
+sources, testbenches, register headers and models of the versions above, the generated top level differs only in
+comment lines, and the stimulus guard finds the requests of every simulation unchanged.
+
 ### xsim
 
 xsim of Vivado 2025.2 with the transceiver model at both ends, profile `sim`, seed 1, reference clock 100 MHz and

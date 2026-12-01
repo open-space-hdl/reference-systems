@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 (2026-12-01)
+
+The hardware test report of spfi_compress, the TRL 4 evidence of OpenFibre, OpenCompact, OpenRMAP, OpenSPP and the
+Open Logic FT entities in the system; the link and error test cases of spfi_compress in spfi_encrypt and
+spfi_compress_encrypt; the split check of TC-RS-HW-12; and the move to the 1.0.0 releases of OpenCompact, OpenRMAP,
+OpenSPP and OpenFibre. The HDL that the build reads is that of v0.3.0 apart from comment lines, so the device image of
+spfi_compress built from v0.3.0 serves v0.4.0.
 
 ### Added
 
+- The hardware test report of spfi_compress on the VCK190
+  (`systems/spfi_compress/targets/vck190/docs/hardware_test_report.md`): the run of 2026-11-25 with reference-systems
+  v0.3.1 and the device image built from v0.3.0, 23 of 23 test cases passed; the build results (every timing
+  constraint met), the records, the deviations, the requirements of each core exercised on the board and the
+  conclusion per core. It is the TRL 4 evidence of the cores in the system. The system README links it from its
+  status table.
 - The link and error test cases of spfi_compress in the encrypt systems. spfi_encrypt gets TC-RS-HW-08, lost Space
   Packets: the Space Packet node checks the Packet Sequence Counts of the input APIDs, counts one loss per gap
   (`RX_LOSS`) and the channels encrypt every Space Packet that arrives, with no gap in their invocation counters (the
@@ -50,6 +62,9 @@
 - Deviation D1 of the hardware test report of spfi_compress said that v0.3.1 accepts one expiry of the alignment
   watchdog per start of the link; v0.3.1 accepted any count. D1 now gives the counts that the run recorded at each
   start of the link and the bound of the split check.
+- The requirements of TC-RS-HW-06 of spfi_compress in the test software named `OFB:DL-VI-06`, which OpenFibre
+  does not have; they name `DL-VI-01/02/05` now, as section 10 of the procedure (deviation D6 of the hardware
+  test report).
 
 ### Versions
 
@@ -62,6 +77,44 @@
   levels, constraints, compile orders and C headers change only in their comment and `source` lines; the system files
   change in the pins, the catalog identification, the brief and the technology readiness that the catalog gives for
   each source (TRL 4 for the four cores and Open Logic FT, TRL 3 for OpenCrypto).
+
+### Known issues
+
+- The hardware test of spfi_encrypt and spfi_compress_encrypt is not done yet; these two systems are verified by
+  simulation, and no implemented build of them is part of this release.
+- OpenFibre, alignment watchdog at a link start: on the board the watchdog expired once at six of seven full link
+  starts (after power-up and after a link reset of the far end), each time restarting the active lanes without a link
+  reset and without data loss. Simulations of these starts with the transceiver models align within microseconds;
+  the cause on hardware is not identified. TC-RS-HW-12 accepts one expiry and one retry per restart and fails any
+  expiry during the traffic; TC-RS-HW-01 records the start after power-up without a pass criterion. The OpenFibre user
+  guide (section 10) describes the behaviour for integrators.
+- The AMD transceiver model sometimes fails to power up in an elaborated snapshot (`DIV_VAL_CHK`); the xsim runner
+  elaborates and simulates such a run again, at most three times in total, and reports every repetition.
+- OpenFibre: the CDR lock bit of LANE_STATUS is no usable indication with the GTY configuration of the VCK190 designs;
+  the hardware test records it without an expected value.
+- OpenCrypto v0.1.1: `ECC_INJECT` holds one injection into the buffers of the data path at a time; a further command
+  replaces a pending one. TC-RS-HW-14 injects one error at a time, each followed by one chunk.
+
+### Verification
+
+- System GHDL regression (sysclk 150 MHz, profile `sim`, seed 1), 24 groups:
+  - spfi_encrypt, all 6 groups, ran on 2026-12-01 with the link and error test cases (35 of 35 test cases).
+  - spfi_compress_encrypt, all 8 groups, ran on 2026-12-01 with the link and error test cases (38 of 38).
+  - spfi_compress: TC-RS-HW-10 to 17 and the repeated run ran on 2026-11-30 with the split check of TC-RS-HW-12
+    (17 of 17); the other 8 groups are those of v0.3.0 (25 test cases), whose stimuli are unchanged.
+  - The stimulus guard (`RS_STIMULUS_GUARD=1`) finds the requests of every group unchanged on the release head. The
+    records of the runs of 2026-11-30 and 2026-12-01 give, checked again with the code of the release head, reports
+    byte-equal to those of the runs.
+- The move to the 1.0.0 releases of the cores changes no path that the systems read; the generated top levels,
+  constraints, compile orders and C headers differ from v0.3.0 only in comment and `source` lines.
+- Host tests: 654 passed, 26 skipped, with pytest 9.1.1 and with 9.0.2.
+- GHDL analyses all sources of the three systems (`python run.py --compile`); the exported top levels equal the
+  export of the Composer at `tools/composer_ref.txt` (`tools/check_hdl.py`), and the pins of the system files equal
+  the submodules (`tools/check_pins.py`).
+- Vivado: the rtl elaboration of v0.3.0 (6 of 6) and the implemented build of spfi_compress of 2026-11-19 hold, the
+  HDL being that of v0.3.0 apart from comments. GTY xsim: not run, the PHY path and its inputs are unchanged since
+  v0.2.0.
+- Hardware: spfi_compress passed 23 of 23 test cases on the VCK190 on 2026-11-25 (hardware test report).
 
 ## v0.3.1 (2026-11-25)
 
