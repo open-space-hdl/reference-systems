@@ -109,6 +109,20 @@ receiver reset fields of LANE_STATUS, LANE_EVENTS and LANE_TIMEOUT_COUNT of `ofb
 registers of the system are reachable only over the link: PA_CTRL can change the receiver reset once the link is up,
 but the bring-up of the link runs with the reset values.
 
+## Test software
+
+The hardware test ([procedure](targets/vck190/docs/hardware_test.md), [sw/hardware_test.py](sw/hardware_test.py))
+decrypts every chunk that comes back with the key of its channel and checks its authentication, its fixed field and its
+invocation counter, and that the chunks of a channel give the Space Packets sent. TC-RS-HW-08 leaves Space Packets
+out and checks that the Space Packet node counts every gap and that the channels encrypt every Space Packet that
+arrives; TC-RS-HW-09 records the rate of a stream of the longest Space Packets on all channels at once. TC-RS-HW-11 to
+TC-RS-HW-17 check the error handling of the SpaceFibre port, the RMAP target and the Space Packet node and the
+protection of their memories and of the buffers of the AES-GCM cores, as in spfi_compress, and at the end of the run
+the error registers of every block, which must not have counted since the baseline of TC-RS-HW-01. TC-RS-HW-19, 22 and
+23 test the pipeline reset, TC-RS-HW-18 a second run on the same device. TC-RS-HW-10, the runtime configuration of the
+compressors of the systems with OpenCompact, does not apply: the system has no compressor. Section 10 of the procedure
+lists the error registers and the requirements of the cores that the test cases exercise.
+
 ## Top-level ports
 
 | Port | Direction | Type | Function |

@@ -57,8 +57,10 @@ SYSTEM_DIR = Path(__file__).resolve().parents[1]
 ROOT = SYSTEM_DIR.parents[1]
 sys.path.insert(0, str(ROOT / "sw"))
 
-from refsys import ecctest, errorstate, ocp, ocptest, resettest, rmaptest, spptest, systest  # noqa: E402
+from refsys import ecctest, errorstate, linktest, ocp, ocptest, resettest, rmaptest, spptest, systest  # noqa: E402
 from refsys.composer import SystemFile, instance_of  # noqa: E402
+from refsys.linktest import (  # noqa: E402, F401
+    RESTART_LIMITS, RETRY_CAUSES, lane_names, restart_allowed, retry_causes)
 from refsys.regs import RegisterMap  # noqa: E402
 from refsys.spp import PRIMARY_HEADER_BYTES, SEQ_UNSEGMENTED, SpacePacket, cptp_decode, cptp_encode  # noqa: E402
 from refsys.systest import (  # noqa: E402, F401
@@ -199,7 +201,6 @@ class System(systest.System):
         self.dims = dims
         self.chunk_override = chunk_bytes
         super().__init__(path, banks or RegisterMap(BANKS_HEADER, "SPFI_COMPRESS"))
-        self.rmap_windows = SystemFile(path).generic(self.rmap, "Windows_g")
 
     def channel(self, f: SystemFile, port: int) -> Channel:
         # the receive port feeds the compressor through a FIFO (Open Logic, In to Out)
@@ -716,54 +717,6 @@ def traffic_round(regs: Registers, ctx: Context, gap: tuple[int, ...] = ()) -> l
     return channels
 
 
-def lane_names(ctx: Context, lanes: list[int], *names: str) -> dict[str, int]:
-    """The error registers of these lanes of the SpaceFibre port that a test case may move, with any value."""
-    port = ctx.system.port
-    out = {}
-    for lane in lanes:
-        out |= {f"{port}.LANE_EVENTS({lane})": errorstate.ALL, f"{port}.LANE_TIMEOUT_COUNT({lane})": errorstate.ALL,
-                f"{port}.LANE_STATUS({lane}).RXERR_COUNT": errorstate.ALL}
-    return out | {f"{port}.{name}": errorstate.ALL for name in names}
-
-
-# The causes of a retry of the Data Link layer: the bits of DL_ERRORS and their counters (OpenFibre register map)
-RETRY_CAUSES = {"CRC16": "DL_CRC16_COUNT", "CRC8": "DL_CRC8_COUNT", "FRAME": "DL_FRAME_COUNT",
-                "SEQUENCE": "DL_SEQ_COUNT"}
-
-# The counters of the SpaceFibre port that one full start of the link may move, with the highest count of each
-# (TC-RS-HW-12, restart check). The lanes reach Active at different times, so the alignment watchdog of the port can
-# expire once during the start and restart the lanes, which then start together and align (OpenFibre user guide,
-# section 10): ML_ALIGN_TIMEOUTS at most 1. That restart cuts the words in flight once; after the NACK of the far end
-# the port sends the frames that the far end lost again, with one retry (ECSS-E-ST-50-11C 5.7.7): DL_RETRIES at most
-# 1. Every other counter of the port that a start may move is in restart_allowed.
-RESTART_LIMITS = {"ML_ALIGN_TIMEOUTS": 1, "DL_RETRIES": 1}
-
-
-def retry_causes(ctx: Context, dl_errors: int) -> dict[str, int]:
-    """The causes of a retry that the word dl_errors of DL_ERRORS holds, as error registers that a test case may
-    move: their bits of DL_ERRORS and their counters, with any value. A restart of the lanes replaces the words in
-    flight by RXERR, and the Data Link layer recovers the frame with a retry (OpenFibre user guide, section 10)."""
-    port = ctx.system.port
-    causes = [bit for bit in RETRY_CAUSES if OFB.get("DL_ERRORS", bit, dl_errors)]
-    if not causes:
-        return {}
-    return ({f"{port}.DL_ERRORS": sum(OFB.field("DL_ERRORS", bit, 1) for bit in causes)}
-            | {f"{port}.{RETRY_CAUSES[bit]}": errorstate.ALL for bit in causes})
-
-
-def restart_allowed(ctx: Context) -> dict[str, int]:
-    """The error registers that one full start of the link may move with any value (TC-RS-HW-12, restart check):
-    the registers of every lane (events, the receiver resets and initialisation timeouts of LANE_TIMEOUT_COUNT,
-    RXERR_COUNT), since the lanes time out and restart their receivers at every initialisation attempt while the far
-    end holds its link in reset; ML_MISALIGNED, the misaligned conditions while the lanes join and realign; the causes
-    of a retry (CRC16, CRC8, FRAME, SEQUENCE of DL_ERRORS) with their counters, since the receiver of the port counts
-    every frame and control word that the restart cut, and those that arrive with the sequence number from before its
-    NACK until the far end sends the lost frames again (ECSS-E-ST-50-11C 5.7.6, 5.7.7): a number set by the words in
-    flight. The counters with a bound are in RESTART_LIMITS."""
-    causes = sum(OFB.field("DL_ERRORS", bit, 1) for bit in RETRY_CAUSES)
-    return lane_names(ctx, list(range(ctx.system.lanes)), "ML_MISALIGNED") | retry_causes(ctx, causes)
-
-
 def tc12_far_end_link_reset(regs: Registers, ctx: Context) -> None:
     """TC-RS-HW-12: link reset from the far end, no traffic in flight. The test equipment resets the link of its
     SpaceFibre port by itself (transport.far_end_link_reset): it holds the port in link reset, releases it and waits
@@ -779,24 +732,7 @@ def tc12_far_end_link_reset(regs: Registers, ctx: Context) -> None:
     check: every error register is still 0 against this baseline, so no expiry of the watchdog, no retry, no error of
     the Data Link layer and no event or receiver reset of a lane during the images; the values are recorded and
     cleared."""
-    s = ctx.system
-    far_end = regs.transport.far_end_link_reset()
-    systest.record(ctx, f"far-end link reset: {far_end.text}")
-    check(far_end.down, "the link of the far end stayed ready while it was held in link reset: the reset did not reach "
-          "the link")
-    systest.await_rmap(regs, ctx)
-    port = s.base(s.port)
-    reset = OFB.field("DL_ERRORS", "FAR_END_LINK_RESET", 1)
-    word = regs.wait(port + OFB.DL_ERRORS, reset, reset)
-    systest.record(ctx, f"after the far-end link reset, before the images: {s.port} DL_ERRORS 0x{word:08X} "
-                   f"({OFB.decode('DL_ERRORS', word, nonzero=True)})")
-    systest.check_link_state(regs, ctx)
-    systest.lane_records(regs, ctx, "after the far-end link reset: ")
-    restart = systest.caused(regs, ctx, "TC-RS-HW-12 restart", expected={f"{s.port}.DL_ERRORS": reset},
-                             allowed=restart_allowed(ctx),
-                             limits={f"{s.port}.{name}": limit for name, limit in RESTART_LIMITS.items()})
-    traffic_round(regs, ctx)
-    systest.caused(regs, ctx, "TC-RS-HW-12 images", baseline=restart)
+    linktest.far_end_link_reset(regs, ctx, traffic_round)
 
 
 def tc13_lane_removal(regs: Registers, ctx: Context) -> None:
@@ -808,35 +744,7 @@ def tc13_lane_removal(regs: Registers, ctx: Context) -> None:
     are cleared: ML_MISALIGNED, DL_RETRIES with its cause of a realignment (DL_ERRORS.SEQUENCE and DL_SEQ_COUNT,
     OpenFibre user guide, section 10) and the registers of the lane may hold any value and are recorded; every other
     error register is still 0. A run that stops here may leave the lane out: program the device again."""
-    s = ctx.system
-    port = s.base(s.port)
-    lane = s.lanes - 1
-    address = port + OFB.LANE_CTRL(lane)
-    ctrl = 0x62 | systest.generic_value(s.file.generic(s.port, "LaneStart_g"))
-    regs.expect(address, ctrl, f"{s.port} LANE_CTRL({lane}), value of the reset")
-    enable = OFB.field("LANE_CTRL", "TX_EN", 1) | OFB.field("LANE_CTRL", "RX_EN", 1)
-    fields = (OFB.field("ML_STATUS", "DATA_SENDING", OFB.ML_STATUS_DATA_SENDING_MASK)
-              | OFB.field("ML_STATUS", "DATA_RECEIVING", OFB.ML_STATUS_DATA_RECEIVING_MASK)
-              | OFB.field("ML_STATUS", "ALIGN_STATE", OFB.ML_STATUS_ALIGN_STATE_MASK))
-
-    def lanes_up(mask: int) -> int:
-        return (OFB.field("ML_STATUS", "DATA_SENDING", mask) | OFB.field("ML_STATUS", "DATA_RECEIVING", mask)
-                | OFB.field("ML_STATUS", "ALIGN_STATE", 2))
-
-    all_lanes = (1 << s.lanes) - 1
-    regs.write(address, ctrl & ~enable)
-    regs.wait(port + OFB.ML_STATUS, fields, lanes_up(all_lanes & ~(1 << lane)))
-    state = OFB.get("LANE_STATUS", "STATE", regs.read(port + OFB.LANE_STATUS(lane)))
-    check(state != systest.LANE_ACTIVE, f"{s.port} lane {lane} without TX_EN and RX_EN is still Active")
-    traffic_round(regs, ctx)
-    regs.write(address, ctrl)
-    active = OFB.field("LANE_STATUS", "STATE", OFB.LANE_STATUS_STATE_MASK)
-    regs.wait(port + OFB.LANE_STATUS(lane), active, OFB.field("LANE_STATUS", "STATE", systest.LANE_ACTIVE))
-    regs.wait(port + OFB.ML_STATUS, fields, lanes_up(all_lanes))
-    traffic_round(regs, ctx)
-    systest.lane_records(regs, ctx, "after the rejoin: ")
-    systest.caused(regs, ctx, "TC-RS-HW-13", allowed=lane_names(ctx, [lane], "ML_MISALIGNED", "DL_RETRIES")
-                   | retry_causes(ctx, OFB.field("DL_ERRORS", "SEQUENCE", 1)))
+    linktest.lane_removal(regs, ctx, traffic_round)
 
 
 def tc14_memory_errors(regs: Registers, ctx: Context) -> None:
@@ -870,36 +778,13 @@ def tc16_space_packet_errors(regs: Registers, ctx: Context) -> None:
     (TX_TABLE_ENTRY preset), on the last channel the input APID has no continuity check and the sender skips a count
     without the Data Loss Indicator, and the send ports take turns (CONFIG.ROUND_ROBIN). Every image equals the model;
     the tables and CONFIG are restored, the counters of the discards checked and cleared."""
-    s, setup = ctx.system, ctx.setup
-    node = s.base(s.node)
+    s = ctx.system
     clear_status(regs, ctx)
     expected = spptest.discards(regs, ctx)
     check_status(regs, ctx)
     runtime, _ = ocptest.split_channels(s)
     channels = runtime if ctx.profile.small else s.channels
-    first, last = channels[0], channels[-1]
-    entry = {ch.port: SPP.field("RX_TABLE_ENTRY", "ENABLE", 1) | SPP.field("RX_TABLE_ENTRY", "PORT", ch.port)
-             for ch in (first, last)}
-    check_on = SPP.field("RX_TABLE_ENTRY", "CHECK", 1)
-    wrap = setup.input_apid_base + first.port
-    spptest.write_entry(regs, node, wrap, entry[first.port] | check_on | SPP.field("RX_TABLE_ENTRY", "VALID", 1)
-                        | SPP.field("RX_TABLE_ENTRY", "LAST", 16382))
-    ctx.input_count[wrap] = 16383
-    spptest.write_entry(regs, node, setup.input_apid_base + last.port, entry[last.port])
-    tx = SPP.field("TX_TABLE_ENTRY", "ENABLE", 1) | SPP.field("TX_TABLE_ENTRY", "COUNT", 16383)
-    regs.wait(node + SPP.TABLE_STATUS, SPP.field("TABLE_STATUS", "TX_BUSY", 1), 0)
-    regs.write(node + SPP.TX_TABLE_APID, first.output_apid)
-    regs.read(node + SPP.TX_TABLE_ENTRY)
-    regs.write(node + SPP.TX_TABLE_ENTRY, tx)
-    regs.expect(node + SPP.TX_TABLE_ENTRY, tx, f"send APID table entry of APID {first.output_apid}")
-    ctx.output_count[first.output_apid] = 16383
-    config = regs.read(node + SPP.CONFIG)
-    check(not SPP.get("CONFIG", "ROUND_ROBIN", config), f"{s.node} CONFIG.ROUND_ROBIN is set: 0x{config:08X}")
-    regs.write(node + SPP.CONFIG, config | SPP.field("CONFIG", "ROUND_ROBIN", 1))
-    traffic_round(regs, ctx, gap=(last.port,))
-    regs.write(node + SPP.CONFIG, config)
-    for ch in (first, last):
-        spptest.write_entry(regs, node, setup.input_apid_base + ch.port, entry[ch.port] | check_on)
+    spptest.sequence_round(regs, ctx, channels[0], channels[-1], traffic_round, continuity=True)
     systest.caused(regs, ctx, "TC-RS-HW-16", expected=expected | {
         f"{s.node}.EVENTS": SPP.field("EVENTS", "RX_DISCARD", 1)})
 

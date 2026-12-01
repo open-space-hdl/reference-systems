@@ -1,5 +1,5 @@
 {
- "_code": "the code of the pipeline reset (prst0, TC-RS-HW-19 to 23), on which the system simulations of the evidence of the next release run; sc_08 and sc_09 unchanged since 0caa839 (pull request #43); se_19, sce_19, se_22 and sce_22 with the clearing of the bandwidth flags before their first read (systest.clear_bw_flags); sc_10_17 with the restart check and the traffic check of TC-RS-HW-12",
+ "_code": "the code of the pipeline reset (prst0, TC-RS-HW-19 to 23), on which the system simulations of the evidence of the next release run; sc_08 and sc_09 unchanged since 0caa839 (pull request #43); se_19, sce_19, se_22 and sce_22 with the clearing of the bandwidth flags before their first read (systest.clear_bw_flags); sc_10_17 with the restart check and the traffic check of TC-RS-HW-12; the groups of spfi_encrypt and spfi_compress_encrypt with the baseline of the error registers in TC-RS-HW-01 and the link and error test cases, se_08_17 and sce_11_17 new",
  "_how": "sw/tests/stimulus_digest.py <system> <directory> <tests>: stimuli of profile sim, seed 1, SHA-256 over the content with LF line ends",
  "sc_01_07": {
   "system": "spfi_compress",
@@ -34,26 +34,26 @@
  "sce_01_06_10": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-02 TC-RS-HW-03 TC-RS-HW-04 TC-RS-HW-05 TC-RS-HW-06 TC-RS-HW-10",
-  "stimulus": "b131ba0a1387bae240c6008c739e56edc53a4ab5f29d9da200a22eb013ecfc9f",
-  "vectors": "a26c594baf0de93e2b13665faabe079a4c60dbb8390f0e81b980fc11c984ba7f"
+  "stimulus": "12bc0f4c197eb89378add2e1929ccce8b365a4f576c6adebcdf7e95ad704e510",
+  "vectors": "ad72add06f4c23f4386d763144ba8d451c791341a38bc33b8a5b0a1a4fd98517"
  },
  "sce_repeat": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-02 TC-RS-HW-03 TC-RS-HW-04 TC-RS-HW-05 TC-RS-HW-10 TC-RS-HW-18",
-  "stimulus": "dd9251eda8bfd2e09e1f260e562b36c9427338570c05eb9b4a4d6fbbada9c0fa",
-  "vectors": "a5a995adbdf33d44cfbbdff1a8b36fefa60097b8a7321d1a64a314c790bc493e"
+  "stimulus": "a81a4fad0c993c416243070975cd17dcc0bf61129cc4f4a2dfba4349994e6c42",
+  "vectors": "39502f2b14b82d65f016e31e34356031be7ff7d8e8cdd7d6dda3b5dcd8df4612"
  },
  "se_01_07": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-02 TC-RS-HW-03 TC-RS-HW-04 TC-RS-HW-05 TC-RS-HW-06 TC-RS-HW-07",
-  "stimulus": "a5e3acd079644e9e3844d5066b128d2b03db7c2a92b0db65b88834b63bd520ba",
-  "vectors": "8707e752c2246127003fef7b1f91c4734a5bb99cd476a3b8b666b794e192227c"
+  "stimulus": "b22be29ade4a729f91435c28af90853717c86df6df0c48387ea148a24f6126d3",
+  "vectors": "b28b588f6018c84e408ba510c69e29798bf27d1d8322ec2a08e9766f5e8af71c"
  },
  "se_repeat": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-02 TC-RS-HW-03 TC-RS-HW-04 TC-RS-HW-05 TC-RS-HW-06 TC-RS-HW-07 TC-RS-HW-18",
-  "stimulus": "cf835e89634769f52b4fde37ab2e9f3b635df30f1fc8b1c5eab17dfa591084cd",
-  "vectors": "cf39e8afcf970f66c5a333830cf176ea460ffb2b11bca112836c8a1a7955d21f"
+  "stimulus": "0eb820fd8ee0ff9b0aff34c319a2e8d08f4fa1013e61c8298d4316322a640598",
+  "vectors": "0642035e6bf42919a6e1b7f0b7d1f6c4e9b45fef7f3e3b773d39db71015e73e7"
  },
  "sc_19": {
   "system": "spfi_compress",
@@ -64,14 +64,14 @@
  "sce_19": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-19",
-  "stimulus": "911f5f0406ba6cfbcb9be75eeeea3fc4b837ed09df39834f314c1db5ebdf7e8c",
-  "vectors": "18d80e74b761a0d563c74a8d34271bcbf54a9ae0cb249359fc03b9001d82ff9e"
+  "stimulus": "d12744fb62fe12bd2643a35e408b135015ca0eeac6b937ba988176908c207a34",
+  "vectors": "cd54792c943e163147ad0be454e4b6b7bf6f297603bb0c779b710cfb27f569c7"
  },
  "se_19": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-19",
-  "stimulus": "67bd3ae0e4cac25b8f451c32e484f883430bb23aed860308a533abd4f32779ae",
-  "vectors": "ee80dc6847d9a04a393fd7264f1dea6edd8cf7dc53966e136bf5087e04908841"
+  "stimulus": "e5dd81ac4be8c48952048982a12237e8e97034b3863ee7d79d064feb66952095",
+  "vectors": "86efbaa7f85c03b858002281345ce2f78b733f62482a856053d4235a9dfc595b"
  },
  "sc_20": {
   "system": "spfi_compress",
@@ -100,37 +100,49 @@
  "sce_20": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-20",
-  "stimulus": "d6c7d4247e2629f7942b66a1bfb443ad01b125126a5e5575bcc42ab7eed39bcd",
-  "vectors": "a63d3fe3332b053c92a9dc614b9a327a33a3f4b871922e96dbfec68e38073f4b"
+  "stimulus": "648cdf0687632c616bb7a0e6b8b8c9318e5d8ed9cbf82fe004b62abc1ed7f255",
+  "vectors": "09229a025ba024b3794d04fa88237d0ff085cea4ea3b5788ab30f7d5eb81771b"
  },
  "sce_21": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-21",
-  "stimulus": "d54e857320133bf60b9a54598da01029d6585e15a036a449591a4e429cc80d77",
-  "vectors": "50b0658ec1e9319f2c57f41162cb0c5a260dd9d136649d365e534f0cab3cbf5e"
+  "stimulus": "2fc59a621a4019c2f7f9668c036a715b98254fd7ebcbb02782d56330273fbecd",
+  "vectors": "1fc5a0e53bbafec63ed90e4ba101ab852def9c633ddfb6c287c4b82d69e2b671"
  },
  "sce_22": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-22",
-  "stimulus": "382a863ace2332b75657aa735cd94ebd46233509bbbeb079145720983c5717f8",
-  "vectors": "8ed06d5e9ec4d06297b57d7d6d0e11b75b1cae079ea68da096f7093ab3ea983e"
+  "stimulus": "b7973dc988199c13a8dbcd47d5b565fb8222fe9f4a7c8e9d8d8dc8be4ab3e60e",
+  "vectors": "c582f0415fb9dd509e9eb96aceac92fc02727ef1949d1ae10439dd03ee244081"
  },
  "sce_23": {
   "system": "spfi_compress_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-23",
-  "stimulus": "a693f9779cfdad724d065322442e9a9fc790339c07ae817344ac529d01d2604e",
-  "vectors": "faf55df2f2cefd56a5cdd573de798ab46eeb29ff75fc76efd85e313f40335048"
+  "stimulus": "e261e3df7b36bdb02607ed5bebde8d35b8d0a918626c6020a403de6b858e6e60",
+  "vectors": "165a19840c38c7a962295d0df371a49f6b6e428f086b97417598b02f75786cdb"
  },
  "se_22": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-22",
-  "stimulus": "915fd8c6eafab732a8c021584375e793ba9e649b71dba817eefbac20194ea8f4",
-  "vectors": "c1a7e30574a91d91590ad9eb1d5a61e7c0d546d4b8bf64006dc002620eb462f3"
+  "stimulus": "c845e0a01299796b690405b3ed445e4e37ac134d1f255376c55319512aa2c80e",
+  "vectors": "371741d7bc38c442ec4114b271151d971b933dd58346751bf736b88c4ff30a16"
  },
  "se_23": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-01 TC-RS-HW-05 TC-RS-HW-23",
-  "stimulus": "66c7ebde4d459fbeddead23c6e9bf9d8cb21e307cab6c3f6c218e1ca62bba28a",
-  "vectors": "853b14e5da1403e013ebf939694caf84b106c0c0a2564f638b47029d78fd1d7b"
+  "stimulus": "29e9fd3e5a89bed9d25dcfbe9e5c02056fde6c98b72bf9be02c515dde49748d5",
+  "vectors": "7fe1a77b0ac49294386e58e22dcb4e28ead5200f3612be93ef9c7db7c8b3ac6d"
+ },
+ "sce_11_17": {
+  "system": "spfi_compress_encrypt",
+  "tests": "TC-RS-HW-11 TC-RS-HW-12 TC-RS-HW-13 TC-RS-HW-14 TC-RS-HW-15 TC-RS-HW-16 TC-RS-HW-17",
+  "stimulus": "4ff8c0000855d4c38f70823c137679e002f8eb0c881a072ecabdf5dd98853d5a",
+  "vectors": "4aa2390cf17084b500e6126184a15d88be5f27c1c5ccf43b57ca5595981a1361"
+ },
+ "se_08_17": {
+  "system": "spfi_encrypt",
+  "tests": "TC-RS-HW-08 TC-RS-HW-09 TC-RS-HW-11 TC-RS-HW-12 TC-RS-HW-13 TC-RS-HW-14 TC-RS-HW-15 TC-RS-HW-16 TC-RS-HW-17",
+  "stimulus": "d932cddf0477a3327d6223a8d7ce8e0caee4cc0f36be85e798cd6a3116e67e42",
+  "vectors": "15626ddf61abd43a4cde8e51895135a9a1c56caaa456f7dbe5270e515acd1b9b"
  }
 }

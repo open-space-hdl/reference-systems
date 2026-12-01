@@ -23,6 +23,10 @@ before it clears that only the registers it targets moved (allowed): every other
   error bits of EVENTS and the overrun bits of TABLE_STATUS (W1C) and the memory error counters as above.
 - ECC monitor (Open Logic FT, olo_ft_ecc_monitor_axi): the counters of every channel and IRQ_STATUS; CTRL.CLR_ALL
   clears the counters, IRQ_STATUS is write-one-to-clear.
+- AES-GCM core (OpenCrypto register map): the message error counters ERR_AUTH to ERR_OVERFLOW (any write clears),
+  the error bits of EVENTS (W1C; LOAD_DONE, a completed key load, is no error) and ECC_STATUS, the double error flag of
+  every channel, whose write clears the flags and the SEC and DED counters of every channel (ECC_SELECT, ECC_COUNT).
+  A corrected single error shows in EVENTS.ECC_SEC; its channel counter is read where a test case injects one.
 - A system adds the error counters of its own blocks (Register).
 """
 
@@ -112,6 +116,22 @@ def spp_registers(regs, name: str, base: int) -> list:
     out += [Register(f"{name}.EVENTS", base + regs.EVENTS, events, events),
             Register(f"{name}.TABLE_STATUS", base + regs.TABLE_STATUS, overrun, overrun)]
     return out + ecc_registers(regs, name, base, 8)
+
+
+# The message error counters of an AES-GCM core (OpenCrypto register map) and the error bits of its EVENTS
+OCR_ERRORS = ("ERR_AUTH", "ERR_FORMAT", "ERR_KEY", "ERR_IV_MODE", "ERR_IV_EXHAUSTED", "ERR_LENGTH", "ERR_ECC",
+              "ERR_OVERFLOW")
+OCR_EVENTS = ("AUTH", "FORMAT", "KEY", "IV_MODE", "IV_EXHAUSTED", "LENGTH", "ECC", "OVERFLOW", "ECC_SEC", "ECC_DED")
+
+
+def ocr_registers(regs, name: str, base: int) -> list:
+    """The error registers of an AES-GCM core (OpenCrypto): the message error counters, the error bits of EVENTS and
+    ECC_STATUS, whose write clears the counters of every channel as well."""
+    events = sum(regs.field("EVENTS", f, 1) for f in OCR_EVENTS)
+    out = [Register(f"{name}.{r}", base + getattr(regs, r)) for r in OCR_ERRORS]
+    out += [Register(f"{name}.EVENTS", base + regs.EVENTS, events, events, shown=events),
+            Register(f"{name}.ECC_STATUS", base + regs.ECC_STATUS, ALL, None)]
+    return out + [Clear(f"{name}.ECC_STATUS", base + regs.ECC_STATUS, 0, (f"{name}.ECC_STATUS",))]
 
 
 # olo_ft_ecc_monitor_axi: CTRL (CLR_ALL in bit 0), IRQ_STATUS (W1C), the counters of channel ch at 0x10 + 4 ch

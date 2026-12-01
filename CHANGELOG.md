@@ -2,7 +2,32 @@
 
 ## Unreleased
 
+### Added
+
+- The link and error test cases of spfi_compress in the encrypt systems. spfi_encrypt gets TC-RS-HW-08, lost Space
+  Packets: the Space Packet node checks the Packet Sequence Counts of the input APIDs, counts one loss per gap
+  (`RX_LOSS`) and the channels encrypt every Space Packet that arrives, with no gap in their invocation counters (the
+  framer takes no loss indicator, so a lost Space Packet ends no image as in the systems with OpenCompact);
+  TC-RS-HW-09, the rate of a stream of the longest Space Packets on all channels at once, recorded; and TC-RS-HW-11 to
+  17. spfi_compress_encrypt gets TC-RS-HW-11 to 17. TC-RS-HW-10, the runtime configuration of the compressors, does
+  not apply to spfi_encrypt. TC-RS-HW-11 to 17 are those of spfi_compress, with rounds of Space Packets in
+  spfi_encrypt, and TC-RS-HW-14 also injects one single error into each of the eleven buffers of the data path of the
+  AES-GCM core of channel 0 (`ECC_INJECT` of OpenCrypto), one after the other, each followed by one chunk through the
+  core, and each counted once on its channel. Section 10 of both
+  procedures lists the error registers and the requirements of the cores of these test cases; a host test checks every
+  requirement ID of the three systems against the documents of its core at the pinned version.
+- New groups of the system simulation: `se_08_17` and `sce_11_17`.
+
 ### Changed
+
+- The error registers of a system that encrypts include those of its AES-GCM cores: `ERR_AUTH` to `ERR_OVERFLOW`, the
+  error bits of `EVENTS` and `ECC_STATUS`. TC-RS-HW-01 of spfi_encrypt and spfi_compress_encrypt takes the baseline of
+  the error registers of every block, and TC-RS-HW-03 checks that the command with the wrong key moved only the
+  counters of the RMAP target, as in spfi_compress. TC-RS-HW-05 of spfi_encrypt reads the Packet Sequence Counts of the
+  output APIDs, and the chunks of the run must continue from them. These steps add RMAP requests: the stimuli of every
+  system simulation of spfi_encrypt and spfi_compress_encrypt change.
+- The steps of TC-RS-HW-12 and 13 are in `sw/refsys/linktest.py` and the round of TC-RS-HW-16 in `sw/refsys/spptest.py`,
+  shared by the three systems; the requests of spfi_compress do not change.
 
 - TC-RS-HW-12 (far-end link reset) of spfi_compress checks the error registers twice, so that the effects of the
   restart of the link and errors during the traffic are told apart. The restart check, right after the link is back

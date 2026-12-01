@@ -1,8 +1,8 @@
 # spfi_encrypt: System Testbench
 
 The system testbench runs the [hardware test](../targets/vck190/docs/hardware_test.md) of spfi_encrypt in simulation:
-the same test cases TC-RS-HW-01 to 07, 19, 22, 23 and 18, with the same requests and the same pass criteria, against
-the generated top level of the system instead of the board.
+the same test cases TC-RS-HW-01 to 09, 11 to 17, 19, 22, 23 and 18, with the same requests and the same pass criteria,
+against the generated top level of the system instead of the board.
 
 ## Structure
 
@@ -63,16 +63,27 @@ test is virtual channel 0 (RMAP), channel 1 is virtual channel 1 (Space Packets)
 The hardware test and the simulation share their test cases and differ in size only (`PROFILES` of
 `sw/hardware_test.py`):
 
-| Profile | Space Packets in TC-RS-HW-06 | Use |
-| --- | --- | --- |
-| `lab` | 40 | Hardware test |
-| `sim` | 8 | System simulation |
+| Profile | Space Packets in TC-RS-HW-06 | Space Packets of 8186 bytes per channel in TC-RS-HW-09 | Use |
+| --- | --- | --- | --- |
+| `lab` | 40 | 384 | Hardware test |
+| `sim` | 8 | 2 | System simulation |
 
 Both profiles start TC-RS-HW-06 with the boundary cases: 1 byte, one byte less than a chunk, a chunk, one byte more
 than a chunk, and the longest Space Packet that the receive buffer of `spp0` holds; the further packets have random
-lengths. A test case can run on its own: the selection adds the test cases it builds on (TC-RS-HW-06 needs the
-configuration of TC-RS-HW-05, TC-RS-HW-07 the configuration and the traffic). Every simulation starts with the reset
-and the link initialisation.
+lengths. TC-RS-HW-08 is the same in both profiles: per channel eight Space Packets of random lengths, three of them
+left out. TC-RS-HW-12, 13, 14 and 16 send one Space Packet of 4097 bytes per channel after the event they provoke;
+TC-RS-HW-11, 15 and 17 send none. TC-RS-HW-09 measures the sustained rate of the test equipment on hardware; in
+simulation it checks the chunks and the counters of two of the longest Space Packets per channel sent to all channels
+at once, and the rate it records is that of the simulation host.
+
+The far-end link reset of TC-RS-HW-12, which the test equipment makes at its port, is a step of the far end of the
+bench: it writes `DL_CTRL.LINK_RESET` (with `DATA_SCRAMBLED` kept) into its own register map, waits 100 us on the
+virtual channel of RMAP, where no packet may arrive, and waits until its link is initialised again (the operations
+`mibw`, `quiet` and `mibp` of `stimulus.txt`, [sim/README.md](../../../sim/README.md)).
+
+A test case can run on its own: the selection adds the test cases it builds on (TC-RS-HW-06 needs the configuration
+of TC-RS-HW-05, TC-RS-HW-07 the configuration and the traffic, the test cases that check the error registers the
+baseline of TC-RS-HW-01). Every simulation starts with the reset and the link initialisation.
 
 ## Running
 
@@ -179,6 +190,59 @@ the bench, which polls the status of the far end, sees the initialised link at 9
 take about 5 % more simulated time with the transceiver model: the datapath latency of the behavioural model is a
 little shorter than that of the transceiver model (model description of OpenFibre, section "Limits").
 
+### GHDL with the link and error test cases
+
+The test cases TC-RS-HW-08, 09 and 11 to 17 and the baseline of the error registers in TC-RS-HW-01 ran in GHDL on
+2026-12-01 with the versions of the cores that the system file of v0.3.1 pins (OpenFibre v0.1.5, OpenRMAP v0.1.2,
+OpenSPP v0.2.1, OpenCrypto v0.1.1, Open Logic FT 4.8.0-ft.2), GHDL 6.0, profile `sim`, seed 1, system clock 150 MHz
+(`--sysclk-mhz 150`). The baseline adds RMAP requests to TC-RS-HW-01, so the earlier simulations ran again:
+
+| Simulation | Test cases, in their order | Result | Simulated time | Wall-clock time |
+| --- | --- | --- | --- | --- |
+| 1 | TC-RS-HW-01 to 07 | 7 of 7 pass | 878.1 us | 23.7 min |
+| 2 | TC-RS-HW-01 to 07, 18 | 8 of 8 pass | 1640.1 us | 50.1 min |
+| 3 | TC-RS-HW-01, 05, 19 | 3 of 3 pass | 1284.7 us | 38.0 min |
+| 4 | TC-RS-HW-01, 05, 22 | 3 of 3 pass | 1141.7 us | 33.4 min |
+| 5 | TC-RS-HW-01, 05, 23 | 3 of 3 pass | 1124.6 us | 32.8 min |
+| 6 | TC-RS-HW-01, 05, 08, 09, 11, 12, 14, 15, 16, 13, 17 | 11 of 11 pass | 3850.8 us | 124.0 min |
+
+| Step | Simulated time | Wall-clock time | Result |
+| --- | --- | --- | --- |
+| TC-RS-HW-01 Link (with the baseline of the error registers) | 343.9 us | 10.0 min | Pass |
+| TC-RS-HW-03 RMAP (with the check of the error registers) | 195.3 us | 5.8 min | Pass |
+| TC-RS-HW-05 Configuration (with the start counts of the output APIDs) | 103.4 us | 3.2 min | Pass |
+| TC-RS-HW-08 Lost Space Packets | 205.7 us | 8.2 min | Pass |
+| TC-RS-HW-09 Sustained rate (two Space Packets of 8186 bytes per channel) | 151.4 us | 6.1 min | Pass |
+| TC-RS-HW-11 SpaceFibre port | 84.5 us | 2.7 min | Pass |
+| TC-RS-HW-12 Far-end link reset | 594.5 us | 18.4 min | Pass |
+| TC-RS-HW-14 Memory errors | 901.5 us | 29.9 min | Pass |
+| TC-RS-HW-15 RMAP errors | 320.4 us | 10.2 min | Pass |
+| TC-RS-HW-16 Space Packet errors | 461.5 us | 14.9 min | Pass |
+| TC-RS-HW-13 Lane removal | 463.1 us | 14.9 min | Pass |
+| TC-RS-HW-17 End of run | 128.9 us | 4.0 min | Pass |
+| TC-RS-HW-18 Repeated run (TC-RS-HW-01 to 07 again, simulation 2) | 762.0 us | 25.0 min | Pass |
+
+TC-RS-HW-01 and 05 are listed from simulation 6, TC-RS-HW-03 from simulation 1; in the other simulations they take
+the same simulated time.
+
+- In TC-RS-HW-08 the Space Packet node counts one loss per gap, 8 in all, and every one of the 20 Space Packets that
+  arrive comes back as its chunks, with no gap in the invocation counters and in the sequence counts of the output
+  APIDs.
+- In TC-RS-HW-09 the 8 Space Packets of 8186 bytes come back as 16 chunks; the rate that the procedure records in
+  simulation is no rate of the system.
+- TC-RS-HW-12 takes the link down at the far end of the bench. The restart check records `DL_ERRORS` 0x00000020
+  (`FAR_END_LINK_RESET` alone), `ML_ALIGN_TIMEOUTS` 0 and `DL_RETRIES` 0 against their bound of 1, `ML_MISALIGNED` 1,
+  and on every lane `LANE_EVENTS` 0x58 and 3 receiver resets without an initialisation timeout; every other error
+  register reads 0. The traffic check after the Space Packets finds every error register at 0.
+- In TC-RS-HW-14 each of the eleven buffers of the data path of `ocr0` counts exactly one corrected error, and
+  `EVENTS.ECC_SEC` is set. The other single errors count as in spfi_compress: 2 on channels 0, 1 and 3 of `ofb0`, 1
+  on the read channel of the send table and on the scrubber channel of the receive table of `spp0`. The double errors
+  of the row crossings of `ofb0` cost one retry in all; the verified write after the double error of `rmap0` ends with
+  the status 1, and `spp0` discards the sacrificial Space Packet with the code 0x1B.
+- After the rejoin of lane 3 in TC-RS-HW-13, `DL_ERRORS.SEQUENCE` with `DL_SEQ_COUNT` 3 and `ML_MISALIGNED` 2 are
+  recorded, without a retry; lane 3 counts 1 receiver reset.
+- TC-RS-HW-17 finds every error register at 0 since the baseline; every lane counts 0 receiver resets.
+
 ## Limits
 
 - The far end is an OpenFibre port like `ofb0`. A reading of the SpaceFibre standard that both ends share, right or
@@ -191,9 +255,9 @@ little shorter than that of the transceiver model (model description of OpenFibr
 
 In simulation, `VC_BW_OVER` and `VC_BW_UNDER` of `ofb0` hold 'U' until they are cleared, and a read of them leaves the
 RMAP reply on the link without end, while the link stays up (spfi_compress, sim/README.md, section "Known issue: the
-bandwidth flags of OpenFibre v0.1.4 in simulation"). In the `sim` profile TC-RS-HW-19 and 22, the first test cases
-that read the flags, write both with ones before they read them (`clear_bw_flags` of the profile,
-`systest.clear_bw_flags`, once per run).
+bandwidth flags of OpenFibre v0.1.4 in simulation"). In the `sim` profile TC-RS-HW-01 writes both with ones before
+the baseline of the error registers reads them (`clear_bw_flags` of the profile, `systest.clear_bw_flags`, once per
+run).
 
 Every test case that can be the first one of a run to read these flags calls `systest.clear_bw_flags` before it reads
 them. The run against the model does not show the 'U', so a test case without this step fails only in the system
