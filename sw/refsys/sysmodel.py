@@ -126,6 +126,7 @@ class SystemModel(Transport):
             self.regs[core + OCR.RELEASE_BYTES] = system_file.generic(ch.core, "ReleaseBytes_g")
         self.regs |= reset_values(s, system_file)
         self.drop_next = False                            # a double error waits in the receive descriptor
+        self.rx_table_error = False                       # a single error waits for the next write of the receive table
         self.rx_table = {}                                # APID: entry of the receive APID table
         self.tx_table = {}                                # APID: entry of the send APID table
         self.slots = {}                                   # (core, slot): [key, fixed, next counter]
@@ -241,7 +242,11 @@ class SystemModel(Transport):
         if address == s.base(s.node) + SPP.ECC_INJECT:
             channel, rx = SPP.get("ECC_INJECT", "CHANNEL", value), SPP.get("ECC_INJECT", "RX", value)
             double = bool(SPP.get("ECC_INJECT", "DOUBLE", value))
-            if double or SPP.get("ECC_INJECT", "SINGLE", value):
+            if rx and channel == 2 and not double and SPP.get("ECC_INJECT", "SINGLE", value):
+                # the receive APID table takes the error with its next write: a write of RX_TABLE_ENTRY or the
+                # update of an entry with the continuity check by a Space Packet (_table_written)
+                self.rx_table_error = True
+            elif double or SPP.get("ECC_INJECT", "SINGLE", value):
                 sends = len(s.channels)
                 monitor = (4 + channel if rx else 0 if channel < 2 * sends and channel % 2 == 0
                            else 1 if channel < 2 * sends else 2)
@@ -319,6 +324,7 @@ class SystemModel(Transport):
             self.rx_table.clear()
             self.tx_table.clear()
             self.drop_next = False
+            self.rx_table_error = False
         cores = {s.base(c.core) for c in s.cores() if c.core in s.pipeline}
         self.slots = {key: slot for key, slot in self.slots.items() if key[0] not in cores}
         self.ocr_pending = {core: target for core, target in self.ocr_pending.items() if core not in cores}
@@ -368,6 +374,7 @@ class SystemModel(Transport):
                 self._lane_control(lane, value)
         if address == node + SPP.RX_TABLE_ENTRY:          # the raw entry, LAST and VALID included
             self.rx_table[self.regs.get(node + SPP.RX_TABLE_APID, 0)] = value
+            self._table_written()
         elif address == node + SPP.TX_TABLE_ENTRY:
             self.tx_table[self.regs.get(node + SPP.TX_TABLE_APID, 0)] = value
         for ch in self.system.cores():
@@ -417,7 +424,17 @@ class SystemModel(Transport):
         valid, last = SPP.get("RX_TABLE_ENTRY", "VALID", entry), SPP.get("RX_TABLE_ENTRY", "LAST", entry)
         keep = entry & ~(SPP.field("RX_TABLE_ENTRY", "LAST", 0x3FFF) | SPP.field("RX_TABLE_ENTRY", "VALID", 1))
         self.rx_table[apid] = keep | SPP.field("RX_TABLE_ENTRY", "LAST", count) | SPP.field("RX_TABLE_ENTRY", "VALID", 1)
+        self._table_written()
         return bool(valid) and count != (last + 1) & 0x3FFF
+
+    def _table_written(self) -> None:
+        """A write of the receive APID table takes a single error that waits for it (ECC_INJECT), which the next read
+        of the entry corrects and counts on monitor channel 6."""
+        if self.rx_table_error:
+            self.rx_table_error = False
+            self._ecc_count(self.system.node, 6, False)
+            events = self.system.base(self.system.node) + SPP.EVENTS
+            self.regs[events] = self.regs.get(events, 0) | SPP.field("EVENTS", "ECC_SEC", 1)
 
     def _discard(self, code: int, port: int = 0, apid: int = 0) -> list[bytes]:
         """A Space Packet that the node discards: its counter, LAST_ERROR and EVENTS.RX_DISCARD (OpenSPP register

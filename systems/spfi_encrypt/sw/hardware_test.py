@@ -410,8 +410,9 @@ def tc14_memory_errors(regs: Registers, ctx: Context) -> None:
     Packet node and the AES-GCM core of channel 0 during traffic (sw/refsys/ecctest.py): first a single error into
     every buffer of the data path of the AES-GCM core, one after the other, each followed by one Space Packet of
     OCR_PROBE_BYTES bytes on channel 0 (one chunk); then single errors into every buffer that the traffic writes in
-    the other blocks, a round of Space Packets that come back as their chunks, and the counters of the monitor
-    channels; then double errors with an outcome that the test sees: the transmit and the receive row crossing of the
+    the other blocks, a round of Space Packets that come back as their chunks, the receive APID table entries of the
+    input APIDs written again as TC-RS-HW-05 writes them (without the continuity check no Space Packet writes the
+    receive table, so these writes take its error), and the counters of the monitor channels; then double errors with an outcome that the test sees: the transmit and the receive row crossing of the
     SpaceFibre port, each followed by a round of Space Packets (the frame is sent again, the link stays up), a verified
     write of the RMAP target that ends with the status 1 and a sacrificial Space Packet that the node discards with
     the code 0x1B. Before each clear every other error register is still 0 (systest.caused)."""
@@ -421,6 +422,7 @@ def tc14_memory_errors(regs: Registers, ctx: Context) -> None:
     check_status(regs, ctx)
     ecctest.inject_singles(regs, ctx, ch.port)
     traffic_round(regs, ctx)
+    systest.route_inputs(regs, ctx)
     ecctest.check_singles(regs, ctx, ocr=ch.core)
     for channel in ecctest.OFB_DOUBLES:
         ecctest.inject_ofb_double(regs, ctx, channel)

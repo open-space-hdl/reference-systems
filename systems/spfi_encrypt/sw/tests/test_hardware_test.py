@@ -587,6 +587,26 @@ def test_the_model_counts_and_clears_the_single_errors_of_an_aes_gcm_core():
     assert count(4) == 0
 
 
+def test_the_receive_table_takes_its_single_error_with_its_next_write():
+    """A single error injected into the receive APID table of spp0 waits for the next write of the table: a Space
+    Packet of an APID without the continuity check reads its entry but writes none, so TC-RS-HW-14 writes the entries
+    of the input APIDs again after its round (OpenSPP: the injection applies to the next word written)."""
+    m, ctx = SystemModel(ht.Setup()), sim_context()
+    regs = systest.Registers(m, ctx.setup)
+    ht.tc05_configure(regs, ctx)
+    m._write(NODE + SPP.ECC_INJECT, SPP.field("ECC_INJECT", "CHANNEL", 2) | SPP.field("ECC_INJECT", "RX", 1)
+             | SPP.field("ECC_INJECT", "SINGLE", 1))
+    ht.traffic_round(regs, ctx)
+
+    def table_count():
+        m._write(NODE + SPP.ECC_SELECT, 6)
+        return m._read(NODE + SPP.ECC_COUNT)
+
+    assert table_count() == 0
+    systest.route_inputs(regs, ctx)
+    assert table_count() == SPP.field("ECC_COUNT", "SEC", 1)
+
+
 def test_tc10_does_not_apply():
     assert "TC-RS-HW-10" not in [ht.test_name(t) for t in ht.TESTS]
     with pytest.raises(ValueError):
