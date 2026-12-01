@@ -142,7 +142,7 @@
  "se_08_17": {
   "system": "spfi_encrypt",
   "tests": "TC-RS-HW-08 TC-RS-HW-09 TC-RS-HW-11 TC-RS-HW-12 TC-RS-HW-13 TC-RS-HW-14 TC-RS-HW-15 TC-RS-HW-16 TC-RS-HW-17",
-  "stimulus": "2e5a965701558fa2656a0c3c13b5a697d3d4468d0606e7187924141a678e7dc4",
-  "vectors": "cdff8ccda391a13c02a72b09f0eb8e66a01d34d7aa3fc13e266f5bb52af6e321"
+  "stimulus": "d932cddf0477a3327d6223a8d7ce8e0caee4cc0f36be85e798cd6a3116e67e42",
+  "vectors": "15626ddf61abd43a4cde8e51895135a9a1c56caaa456f7dbe5270e515acd1b9b"
  }
 }
