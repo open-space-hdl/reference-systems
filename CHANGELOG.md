@@ -12,7 +12,8 @@
   17. spfi_compress_encrypt gets TC-RS-HW-11 to 17. TC-RS-HW-10, the runtime configuration of the compressors, does
   not apply to spfi_encrypt. TC-RS-HW-11 to 17 are those of spfi_compress, with rounds of Space Packets in
   spfi_encrypt, and TC-RS-HW-14 also injects one single error into each of the eleven buffers of the data path of the
-  AES-GCM core of the first channel (`ECC_INJECT` of OpenCrypto), each counted once on its channel. Section 10 of both
+  AES-GCM core of channel 0 (`ECC_INJECT` of OpenCrypto), one after the other, each followed by one chunk through the
+  core, and each counted once on its channel. Section 10 of both
   procedures lists the error registers and the requirements of the cores of these test cases; a host test checks every
   requirement ID of the three systems against the documents of its core at the pinned version.
 - New groups of the system simulation: `se_08_17` and `sce_11_17`.
