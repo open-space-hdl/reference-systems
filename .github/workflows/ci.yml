@@ -30,7 +30,7 @@ jobs:
       - name: Set up GHDL
         uses: ghdl/setup-ghdl@v1
         with:
-          version: latest
+          version: v6.0.0
           backend: mcode
       - name: Analyse the sources of all systems
         run: python run.py --compile
